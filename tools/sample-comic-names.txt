@@ -1,0 +1,5 @@
+(C92) [NOSEBLEED (Author A)] Test A (Fate Grand Order) [CN]
+(C93) [NOSEBLEED (Author A)] Test B (FateGrand Order) [CN]
+(C88) [Circle A (Author B)] Test C (Kantai Collection - Kancolle)
+(C88) [Circle A (Author B)] Test D (KantaiCollection Kancolle)
+(C92) [BRIO (Author C)] Test E (Idolmaster Cinderella Girls)
