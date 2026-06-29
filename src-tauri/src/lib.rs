@@ -27,6 +27,7 @@ struct NameMeta {
     author: Option<String>,
     parody: Option<String>,
     language: String,
+    characters: Vec<String>,
     tags: Vec<String>,
     display_title: String,
     group_key: String,
@@ -100,7 +101,11 @@ struct NameMetaOverride {
     author: Option<String>,
     parody: Option<String>,
     language: String,
+    #[serde(default)]
+    characters: Vec<String>,
     tags: Vec<String>,
+    #[serde(default)]
+    excluded_tags: Vec<String>,
     display_title: String,
 }
 
@@ -112,6 +117,27 @@ struct MangaRules {
     parody_aliases: BTreeMap<String, String>,
     #[serde(default)]
     creator_aliases: BTreeMap<String, String>,
+    #[serde(default)]
+    hidden_paths: Vec<String>,
+    #[serde(default)]
+    translation_markers: Vec<String>,
+    #[serde(default)]
+    ignored_tag_patterns: Vec<String>,
+    #[serde(default)]
+    magazine_event_patterns: Vec<String>,
+    #[serde(default)]
+    collection_tag_parent_patterns: Vec<String>,
+    #[serde(default)]
+    creator_groups: Vec<CreatorGroupRule>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+struct CreatorGroupRule {
+    canonical: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    names: Vec<String>,
 }
 
 impl Default for MangaRules {
@@ -121,6 +147,12 @@ impl Default for MangaRules {
             overrides: BTreeMap::new(),
             parody_aliases: BTreeMap::new(),
             creator_aliases: BTreeMap::new(),
+            hidden_paths: Vec::new(),
+            translation_markers: Vec::new(),
+            ignored_tag_patterns: Vec::new(),
+            magazine_event_patterns: Vec::new(),
+            collection_tag_parent_patterns: Vec::new(),
+            creator_groups: Vec::new(),
         }
     }
 }
@@ -333,6 +365,30 @@ fn save_rules(root: String, mut rules: MangaRules) -> Result<(), String> {
     }
 
     rules.version = 1;
+    rules.hidden_paths.sort();
+    rules.hidden_paths.dedup();
+    rules.translation_markers.sort();
+    rules.translation_markers.dedup();
+    rules.ignored_tag_patterns.sort();
+    rules.ignored_tag_patterns.dedup();
+    rules.magazine_event_patterns.sort();
+    rules.magazine_event_patterns.dedup();
+    rules.collection_tag_parent_patterns.sort();
+    rules.collection_tag_parent_patterns.dedup();
+    for override_rule in rules.overrides.values_mut() {
+        override_rule.characters.sort();
+        override_rule.characters.dedup();
+        override_rule.excluded_tags.sort();
+        override_rule.excluded_tags.dedup();
+    }
+    for group in &mut rules.creator_groups {
+        group.names.sort();
+        group.names.dedup();
+    }
+    rules.creator_groups
+        .sort_by(|left, right| left.canonical.cmp(&right.canonical));
+    rules.creator_groups
+        .dedup_by(|left, right| left.canonical == right.canonical);
     let content = serde_json::to_string_pretty(&rules).map_err(|error| error.to_string())?;
     fs::write(path, content).map_err(|error| error.to_string())
 }
@@ -809,6 +865,7 @@ fn parse_name_meta(folder_name: &str) -> NameMeta {
         author,
         parody,
         language,
+        characters: Vec::new(),
         tags,
         display_title,
         group_key,

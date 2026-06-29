@@ -32,7 +32,9 @@ type NameMeta = {
   author: string | null;
   parody: string | null;
   language: string;
+  characters?: string[];
   tags: string[];
+  excluded_tags?: string[];
   display_title: string;
   group_key: string;
 };
@@ -68,7 +70,9 @@ type NameMetaOverride = {
   author: string | null;
   parody: string | null;
   language: string;
+  characters?: string[];
   tags: string[];
+  excluded_tags?: string[];
   display_title: string;
 };
 
@@ -77,6 +81,18 @@ type MangaRules = {
   overrides: Record<string, NameMetaOverride>;
   parody_aliases: Record<string, string>;
   creator_aliases: Record<string, string>;
+  hidden_paths: string[];
+  translation_markers: string[];
+  ignored_tag_patterns: string[];
+  magazine_event_patterns: string[];
+  collection_tag_parent_patterns: string[];
+  creator_groups: CreatorGroupRule[];
+};
+
+type CreatorGroupRule = {
+  canonical: string;
+  label?: string | null;
+  names: string[];
 };
 
 type IndexedComicVolume = ComicVolume & {
@@ -103,6 +119,7 @@ type FilterOptions = {
   releaseType?: string;
   creator?: string;
   derivativeWork?: string;
+  character?: string;
   language?: string;
   tag?: string;
   query?: string;
@@ -181,6 +198,10 @@ const UI = {
   clearCache: "\u6e05\u7a7a\u5c01\u9762\u7f13\u5b58",
   clearingCache: "\u6e05\u7406\u4e2d",
   reset: "\u91cd\u7f6e",
+  hideVolume: "\u9690\u85cf",
+  hiddenVolumes: "\u5df2\u9690\u85cf",
+  restoreHidden: "\u6062\u590d\u9690\u85cf",
+  restore: "\u6062\u590d",
   confirmClearCacheTitle: "\u786e\u8ba4\u6e05\u7a7a\u7f13\u5b58",
   confirmClearCacheBody: "\u6e05\u7a7a\u540e\u5c01\u9762\u548c\u9875\u9762\u9884\u89c8\u7f29\u7565\u56fe\u9700\u8981\u91cd\u65b0\u751f\u6210\uff0c\u4e0b\u6b21\u52a0\u8f7d\u4f1a\u660e\u663e\u53d8\u6162\u3002",
   confirmClearCacheAction: "\u786e\u8ba4\u6e05\u7a7a",
@@ -201,6 +222,8 @@ const UI = {
   saveRule: "\u4fdd\u5b58\u89c4\u5219",
   cancel: "\u53d6\u6d88",
   ruleSaved: "\u89c4\u5219\u5df2\u4fdd\u5b58",
+  deleteTag: "\u5220\u9664\u6807\u7b7e",
+  tagDeleted: "\u6807\u7b7e\u5df2\u5220\u9664",
   saveDerivativeAlias: "\u5c06\u5f53\u524d\u503c\u4f5c\u4e3a\u522b\u540d\u5408\u5e76",
   saveCreatorAlias: "\u5c06\u5f53\u524d\u4f5c\u8005\u4f5c\u4e3a\u522b\u540d\u5408\u5e76",
   currentFolder: "\u5f53\u524d\u6587\u4ef6\u5939",
@@ -208,6 +231,8 @@ const UI = {
   circle: "\u793e\u56e2",
   author: "\u4f5c\u8005",
   derivative: "\u884d\u751f\u539f\u4f5c",
+  characters: "\u89d2\u8272",
+  allCharacters: "\u5168\u90e8\u89d2\u8272",
   event: "\u53d1\u884c / \u6d3b\u52a8",
   tags: "\u6807\u7b7e",
   wall: "\u56fe\u5899",
@@ -297,13 +322,41 @@ const EMPTY_RULES: MangaRules = {
   version: 1,
   overrides: {},
   parody_aliases: {},
-  creator_aliases: {}
+  creator_aliases: {},
+  hidden_paths: [],
+  translation_markers: [],
+  ignored_tag_patterns: [],
+  magazine_event_patterns: [],
+  collection_tag_parent_patterns: [],
+  creator_groups: []
 };
-const creatorAliasGroups = [
+const DEFAULT_TRANSLATION_MARKERS = [
+  "\u65b0\u6865\u6708\u767d\u65e5\u8bed\u793e",
+  "\u9d7a",
+  "CE\u5bb6\u65cf",
+  "\u98ce\u7684\u5de5\u623f",
+  "\u98a8\u7684\u5de5\u623f",
+  "\u60a0\u6708\u5de5\u623f",
+  "4K\u6383\u5716\u7d44",
+  "4K\u626b\u56fe\u7ec4",
+  "\u53bb\u7801\u65e0\u4fee\u6b63",
+  "\u7121\u78bc\u4fee\u6b63",
+  "\u65e0\u7801\u4fee\u6b63"
+];
+const DEFAULT_IGNORED_TAG_PATTERNS = [
+  "^(?:\\d{2}|(?:19|20)\\d{2})[.\\-_/年](?:0?[1-9]|1[0-2])(?:[.\\-_/月](?:0?[1-9]|[12]\\d|3[01])日?)?$"
+];
+const DEFAULT_MAGAZINE_EVENT_PATTERNS = [
+  "^COMIC\\s*[-\\w\\s]*(?:[#＃]\\s*\\d+|Vol\\.?\\s*\\d+|\\d{4}[年./-]?\\d{1,2}月?号?)",
+  "^(?:コミック|COMIC|ANGEL)\\s*.+(?:\\d{4}[年./-]?\\d{1,2}月?号?|[#＃]\\s*\\d+|Vol\\.?\\s*\\d+)"
+];
+const DEFAULT_COLLECTION_TAG_PARENT_PATTERNS = ["^\\(合集\\)\\s*\\[[^\\]]+\\]\\s*(.+)$"];
+
+const DEFAULT_CREATOR_GROUPS: CreatorGroupRule[] = [
   {
-    canonical: "Gぱんだ",
-    label: "Gぱんだ (御堂つかさ)",
-    names: ["Gぱんだ", "御堂つかさ", "BASH"]
+    canonical: "G\u3071\u3093\u3060",
+    label: "G\u3071\u3093\u3060 (\u5fa1\u5802\u3064\u304b\u3055)",
+    names: ["G\u3071\u3093\u3060", "\u5fa1\u5802\u3064\u304b\u3055", "BASH"]
   }
 ];
 
@@ -332,8 +385,21 @@ function asset(path: string | null) {
   return path ? convertFileSrc(path) : "";
 }
 
+function pathTail(path: string) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : path;
+}
+
 function clearTextSelection() {
   window.getSelection()?.removeAllRanges();
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function tagKey(value: string) {
+  return value.trim().normalize("NFKC").toLowerCase();
 }
 
 function isReleaseLikeLabel(value: string) {
@@ -364,6 +430,10 @@ function countBy<TItem, TKey extends string>(items: TItem[], getKey: (item: TIte
   return counts;
 }
 
+function applyFacetCounts(items: Array<[string, number]>, counts: Map<string, number>) {
+  return items.map(([key]) => [key, counts.get(key) ?? 0] as [string, number]);
+}
+
 function normalizeCreatorToken(value: string) {
   return value.replace(/\s*(原画|作画|漫画|画|著|イラスト)\s*$/u, "").trim();
 }
@@ -373,9 +443,13 @@ function isCreatorAliasMatch(value: string, alias: string) {
   return normalized === alias;
 }
 
-function normalizeCreatorName(circle: string | null, author: string | null) {
+function creatorGroupsForRules(rules?: MangaRules) {
+  return rules?.creator_groups?.length ? rules.creator_groups : DEFAULT_CREATOR_GROUPS;
+}
+
+function normalizeCreatorName(circle: string | null, author: string | null, rules?: MangaRules) {
   const names = [circle, author].filter(Boolean) as string[];
-  for (const group of creatorAliasGroups) {
+  for (const group of creatorGroupsForRules(rules)) {
     if (names.some((name) => group.names.some((alias) => isCreatorAliasMatch(name, alias)))) {
       return group.canonical;
     }
@@ -418,8 +492,110 @@ function isTranslationTag(value: string) {
   );
 }
 
-function displayTags(tags: string[]) {
-  return tags.filter((tag) => !isTranslationTag(tag));
+function compactTagKey(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/[\s_\-()[\]\u3010\u3011\u30fb.]/g, "")
+    .toLowerCase();
+}
+
+function translationMarkersForRules(rules?: MangaRules) {
+  return rules?.translation_markers?.length ? rules.translation_markers : DEFAULT_TRANSLATION_MARKERS;
+}
+
+function isTranslationMetaTag(value: string, rules?: MangaRules) {
+  const compact = compactTagKey(value);
+  const markers = translationMarkersForRules(rules).map(compactTagKey);
+
+  return isTranslationTag(value) || markers.some((marker) => compact.includes(marker));
+}
+
+function ignoredTagPatternsForRules(rules?: MangaRules) {
+  return rules?.ignored_tag_patterns?.length ? rules.ignored_tag_patterns : DEFAULT_IGNORED_TAG_PATTERNS;
+}
+
+function testRulePatterns(value: string, patterns: string[]) {
+  const normalized = value.trim().normalize("NFKC");
+  return patterns.some((pattern) => {
+    try {
+      return new RegExp(pattern, "i").test(normalized);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function isIgnoredByTagPattern(value: string, rules?: MangaRules) {
+  return testRulePatterns(value, ignoredTagPatternsForRules(rules));
+}
+
+function isIgnoredMetaTag(value: string, rules?: MangaRules) {
+  return isTranslationMetaTag(value, rules) || isIgnoredByTagPattern(value, rules);
+}
+
+function magazineEventPatternsForRules(rules?: MangaRules) {
+  return rules?.magazine_event_patterns?.length ? rules.magazine_event_patterns : DEFAULT_MAGAZINE_EVENT_PATTERNS;
+}
+
+function isMagazineEventLabel(value: string | null, rules?: MangaRules) {
+  return Boolean(value && testRulePatterns(value, magazineEventPatternsForRules(rules)));
+}
+
+function collectionTagParentPatternsForRules(rules?: MangaRules) {
+  return rules?.collection_tag_parent_patterns?.length
+    ? rules.collection_tag_parent_patterns
+    : DEFAULT_COLLECTION_TAG_PARENT_PATTERNS;
+}
+
+function extractParenGroups(value: string) {
+  const groups: string[] = [];
+  let depth = 0;
+  let start = -1;
+
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (char === "(" || char === "（") {
+      if (depth === 0) start = index + 1;
+      depth += 1;
+    } else if ((char === ")" || char === "）") && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        const tag = value.slice(start, index).trim();
+        if (tag) groups.push(tag);
+        start = -1;
+      }
+    }
+  }
+
+  return groups;
+}
+
+function extractCollectionTagsFromPath(path: string, rules?: MangaRules) {
+  const patterns = collectionTagParentPatternsForRules(rules);
+  const tags: string[] = [];
+
+  for (const part of path.split(/[\\/]/).filter(Boolean)) {
+    for (const pattern of patterns) {
+      try {
+        const match = part.normalize("NFKC").match(new RegExp(pattern, "i"));
+        if (!match) continue;
+        tags.push(...extractParenGroups(match[1] ?? part));
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return uniqueSortedValues(tags);
+}
+
+function displayTags(tags: string[], rules?: MangaRules) {
+  return tags.filter((tag) => !isIgnoredMetaTag(tag, rules));
+}
+
+function filterExcludedTags(tags: string[], excludedTags: string[] | undefined) {
+  const excluded = new Set((excludedTags ?? []).map((tag) => tag.toLowerCase()));
+  return tags.filter((tag) => !excluded.has(tag.toLowerCase()));
 }
 
 function cleanEventLabel(value: string | null) {
@@ -431,7 +607,7 @@ function normalizeEditableKind(kind: string) {
   return kind === "collection" || kind === "artist_work" ? "unknown" : kind;
 }
 
-function makeOverride(meta: NameMeta): NameMetaOverride {
+function makeOverride(meta: NameMeta, rules?: MangaRules): NameMetaOverride {
   const creator = meta.circle?.trim() || meta.author?.trim() || null;
   return {
     kind: normalizeEditableKind(meta.kind),
@@ -440,14 +616,16 @@ function makeOverride(meta: NameMeta): NameMetaOverride {
     author: null,
     parody: meta.parody,
     language: meta.language,
-    tags: displayTags(meta.tags),
+    characters: uniqueSortedValues(meta.characters ?? []),
+    tags: displayTags(meta.tags, rules),
+    excluded_tags: [],
     display_title: meta.display_title
   };
 }
 
 function makeEditableOverride(meta: NameMeta, rules: MangaRules): NameMetaOverride {
-  const override = makeOverride(meta);
-  const creator = normalizeCreatorName(meta.circle, meta.author);
+  const override = makeOverride(meta, rules);
+  const creator = normalizeCreatorName(meta.circle, meta.author, rules);
   const canonicalCreator = creator ? rules.creator_aliases[creator] ?? creator : override.circle;
   return {
     ...override,
@@ -456,7 +634,7 @@ function makeEditableOverride(meta: NameMeta, rules: MangaRules): NameMetaOverri
   };
 }
 
-function normalizeOverride(override: NameMetaOverride): NameMetaOverride {
+function normalizeOverride(override: NameMetaOverride, rules?: MangaRules): NameMetaOverride {
   const creator = override.circle?.trim() || override.author?.trim() || null;
   return {
     ...override,
@@ -466,8 +644,29 @@ function normalizeOverride(override: NameMetaOverride): NameMetaOverride {
     author: null,
     parody: override.parody?.trim() || null,
     display_title: override.display_title.trim() || "Untitled",
-    tags: displayTags(override.tags.map((tag) => tag.trim()).filter(Boolean))
+    characters: uniqueSortedValues(override.characters ?? []),
+    tags: displayTags(override.tags.map((tag) => tag.trim()).filter(Boolean), rules),
+    excluded_tags: uniqueSortedValues(override.excluded_tags ?? [])
   };
+}
+
+function uniqueSortedValues(values: string[]) {
+  return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean))).sort(naturalCompare);
+}
+
+function normalizeCreatorGroups(groups: CreatorGroupRule[] | undefined) {
+  const byCanonical = new Map<string, CreatorGroupRule>();
+  for (const group of [...DEFAULT_CREATOR_GROUPS, ...(groups ?? [])]) {
+    const canonical = group.canonical?.trim();
+    if (!canonical) continue;
+    const existing = byCanonical.get(canonical);
+    byCanonical.set(canonical, {
+      canonical,
+      label: group.label?.trim() || existing?.label || null,
+      names: uniqueSortedValues([...(existing?.names ?? []), canonical, ...(group.names ?? [])])
+    });
+  }
+  return Array.from(byCanonical.values()).sort((a, b) => naturalCompare(a.canonical, b.canonical));
 }
 
 function normalizeRules(rules: MangaRules): MangaRules {
@@ -475,35 +674,133 @@ function normalizeRules(rules: MangaRules): MangaRules {
     version: 1,
     overrides: rules.overrides ?? {},
     parody_aliases: rules.parody_aliases ?? {},
-    creator_aliases: rules.creator_aliases ?? {}
+    creator_aliases: rules.creator_aliases ?? {},
+    hidden_paths: uniqueSortedValues(rules.hidden_paths ?? []),
+    translation_markers: uniqueSortedValues([...DEFAULT_TRANSLATION_MARKERS, ...(rules.translation_markers ?? [])]),
+    ignored_tag_patterns: uniqueSortedValues([...DEFAULT_IGNORED_TAG_PATTERNS, ...(rules.ignored_tag_patterns ?? [])]),
+    magazine_event_patterns: uniqueSortedValues([...DEFAULT_MAGAZINE_EVENT_PATTERNS, ...(rules.magazine_event_patterns ?? [])]),
+    collection_tag_parent_patterns: uniqueSortedValues([
+      ...DEFAULT_COLLECTION_TAG_PARENT_PATTERNS,
+      ...(rules.collection_tag_parent_patterns ?? [])
+    ]),
+    creator_groups: normalizeCreatorGroups(rules.creator_groups)
   };
 }
 
+function stripCreatorPrefix(value: string, primary: string) {
+  const trimmed = value.trim();
+  if (!primary || trimmed === primary) return "";
+  if (!trimmed.startsWith(primary)) return trimmed;
+  return trimmed
+    .slice(primary.length)
+    .replace(/^[\s(/（,，、／/-]+/g, "")
+    .replace(/[\s)）]+$/g, "")
+    .trim();
+}
+
+function splitCreatorLabel(value: string): { primary: string; aliases: string[] } {
+  const normalized = value.replace(/（/g, "(").replace(/）/g, ")");
+  let depth = 0;
+  let groupStart = -1;
+  let firstGroupAt = -1;
+  const groups: string[] = [];
+
+  for (let index = 0; index < normalized.length; index += 1) {
+    const char = normalized[index];
+    if (char === "(") {
+      if (depth === 0) {
+        groupStart = index + 1;
+        if (firstGroupAt < 0) firstGroupAt = index;
+      }
+      depth += 1;
+    } else if (char === ")" && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && groupStart >= 0) {
+        groups.push(normalized.slice(groupStart, index));
+        groupStart = -1;
+      }
+    }
+  }
+
+  const primary = (firstGroupAt >= 0 ? normalized.slice(0, firstGroupAt) : normalized).trim() || value.trim();
+  return {
+    primary,
+    aliases: groups.flatMap((group) => splitCreatorAliasText(group, primary))
+  };
+}
+
+function splitCreatorAliasText(value: string, primary: string): string[] {
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  const nested = splitCreatorLabel(trimmed);
+  const aliases = [
+    stripCreatorPrefix(nested.primary, primary),
+    ...nested.aliases.map((alias) => stripCreatorPrefix(alias, primary))
+  ].filter(Boolean);
+
+  const source = aliases.length > 0 ? aliases : [stripCreatorPrefix(trimmed, primary)];
+  return source
+    .flatMap((alias) => alias.split(/\s*[/／,，、;；]\s*/))
+    .map((alias) => alias.trim())
+    .filter(Boolean);
+}
+
+function creatorAliasKey(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/[\s()[\]（）【】/／,，、;；._-]/g, "")
+    .toLowerCase();
+}
+
+function formatCreatorDisplayLabel(primary: string, aliases: string[]) {
+  const base = splitCreatorLabel(primary);
+  const seen = new Set<string>([creatorAliasKey(base.primary)]);
+  const aliasList: string[] = [];
+
+  for (const alias of [...base.aliases, ...aliases.flatMap((item) => splitCreatorAliasText(item, base.primary))]) {
+    const cleaned = stripCreatorPrefix(alias, base.primary);
+    const key = creatorAliasKey(cleaned);
+    if (!cleaned || seen.has(key)) continue;
+    seen.add(key);
+    aliasList.push(cleaned);
+  }
+
+  return aliasList.length > 0 ? `${base.primary} (${aliasList[0]})` : base.primary;
+}
+
 function formatCreatorAliasLabel(primary: string, rules: MangaRules) {
-  const hardcodedGroup = creatorAliasGroups.find((group) => group.canonical === primary);
-  const baseLabel = hardcodedGroup?.label ?? primary;
+  const group = creatorGroupsForRules(rules).find((item) => item.canonical === primary);
+  const baseLabel = group?.label || primary;
   const aliases = Object.entries(rules.creator_aliases)
-    .filter(([alias, target]) => target === primary && alias !== primary && !primary.includes(alias))
+    .filter(([alias, target]) => target === primary && alias !== primary)
     .map(([alias]) => alias)
-    .filter((alias) => !baseLabel.includes(alias))
     .sort(naturalCompare);
 
-  return aliases.length > 0 ? `${baseLabel} (${aliases.join(" / ")})` : baseLabel;
+  return formatCreatorDisplayLabel(baseLabel, aliases);
 }
 
 function applyRulesToVolume(volume: ComicVolume, rules: MangaRules): ComicVolume {
   const override = rules.overrides[volume.folder_path];
   const baseMeta = override ? { ...volume.meta, ...override } : volume.meta;
-  const parody = baseMeta.parody ? rules.parody_aliases[baseMeta.parody] ?? baseMeta.parody : null;
-  const creator = normalizeCreatorName(baseMeta.circle, baseMeta.author);
+  const aliasedParody = baseMeta.parody ? rules.parody_aliases[baseMeta.parody] ?? baseMeta.parody : null;
+  const magazineEvent = isMagazineEventLabel(aliasedParody, rules) ? aliasedParody : null;
+  const parody = magazineEvent ? null : aliasedParody;
+  const creator = normalizeCreatorName(baseMeta.circle, baseMeta.author, rules);
   const aliasedCreator = creator ? rules.creator_aliases[creator] ?? creator : null;
   const displayedCreator = aliasedCreator ? formatCreatorAliasLabel(aliasedCreator, rules) : null;
+  const language = baseMeta.language === "zh" || baseMeta.tags.some((tag) => isTranslationMetaTag(tag, rules)) ? "zh" : baseMeta.language;
+  const inheritedTags = extractCollectionTagsFromPath(volume.folder_path, rules);
+  const mergedTags = filterExcludedTags(uniqueSortedValues([...baseMeta.tags, ...inheritedTags]), baseMeta.excluded_tags);
   const meta = {
     ...baseMeta,
+    kind: magazineEvent ? "magazine_short" : baseMeta.kind,
+    event: magazineEvent ?? baseMeta.event,
     circle: displayedCreator ?? baseMeta.circle,
     author: displayedCreator ? null : baseMeta.author,
     parody,
-    tags: displayTags(baseMeta.tags),
+    language,
+    characters: uniqueSortedValues(baseMeta.characters ?? []),
+    tags: displayTags(mergedTags, rules),
     group_key: makeGroupKey(baseMeta.display_title, parody, displayedCreator ?? baseMeta.circle)
   };
 
@@ -559,11 +856,11 @@ function sortComicVolumes(items: ComicVolume[], sortMode: SortMode) {
   return sorted;
 }
 
-function inputToTags(value: string) {
+function inputToTags(value: string, rules?: MangaRules) {
   return value
     .split(/[\/,，、]/)
     .map((tag) => tag.trim())
-    .filter((tag) => tag && !isTranslationTag(tag));
+    .filter((tag) => tag && !isIgnoredMetaTag(tag, rules));
 }
 
 function indexVolume(volume: ComicVolume): IndexedComicVolume {
@@ -576,6 +873,7 @@ function indexVolume(volume: ComicVolume): IndexedComicVolume {
     meta.circle,
     meta.author,
     meta.parody,
+    ...(meta.characters ?? []),
     meta.event,
     releaseTypeLabels[meta.kind],
     ...displayTags(meta.tags)
@@ -598,6 +896,7 @@ function filterIndexedVolumes(items: IndexedComicVolume[], options: FilterOption
     if (options.releaseType && options.releaseType !== "all" && meta.kind !== options.releaseType) return false;
     if (options.creator && options.creator !== "all" && item.creatorName !== options.creator) return false;
     if (options.derivativeWork && options.derivativeWork !== "all" && meta.parody !== options.derivativeWork) return false;
+    if (options.character && options.character !== "all" && !(meta.characters ?? []).includes(options.character)) return false;
     if (options.language && options.language !== "all" && meta.language !== options.language) return false;
     if (options.tag && options.tag !== "all" && !displayTags(meta.tags).includes(options.tag)) return false;
     if (!text) return true;
@@ -655,6 +954,8 @@ function FacetSection({
   isOpen,
   onToggle,
   resetLabel,
+  deleteItemLabel,
+  onDeleteItem,
   getLabel = (key) => key
 }: {
   title: string;
@@ -666,6 +967,8 @@ function FacetSection({
   isOpen: boolean;
   onToggle: () => void;
   resetLabel: string;
+  deleteItemLabel?: string;
+  onDeleteItem?: (value: string) => void;
   getLabel?: (key: string) => string;
 }) {
   const activeLabel = value === "all" ? allLabel : getLabel(value);
@@ -716,19 +1019,45 @@ function FacetSection({
             <span className="min-w-0 flex-1 truncate">{allLabel}</span>
             <span className="w-10 shrink-0 text-right tabular-nums text-zinc-500">{allCount}</span>
           </button>
-          {items.map(([key, count]) => (
-            <button
+          {items.map(([key, count]) => {
+            const isDisabled = count === 0 && value !== key;
+            return (
+            <div
               key={key}
-              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
-                value === key ? "bg-cyan-950/70 text-cyan-100" : "text-zinc-400 hover:bg-zinc-800"
+              className={`group/item flex w-full items-center gap-1 rounded text-xs ${
+                value === key
+                  ? "bg-cyan-950/70 text-cyan-100"
+                  : isDisabled
+                    ? "text-zinc-600"
+                    : "text-zinc-400 hover:bg-zinc-800"
               }`}
-              onClick={() => onChange(key)}
               title={getLabel(key)}
             >
-              <span className="min-w-0 flex-1 truncate">{getLabel(key)}</span>
-              <span className="w-10 shrink-0 text-right tabular-nums text-zinc-500">{count}</span>
-            </button>
-          ))}
+              <button
+                className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_2.5rem] items-center gap-2 px-2 py-1.5 text-left disabled:cursor-not-allowed"
+                disabled={isDisabled}
+                onClick={() => onChange(key)}
+              >
+                <span className="min-w-0 truncate">{getLabel(key)}</span>
+                <span className={`text-right tabular-nums ${isDisabled ? "text-zinc-700" : "text-zinc-500"}`}>{count}</span>
+              </button>
+              {onDeleteItem ? (
+                <button
+                  className="mr-1 grid size-6 shrink-0 place-items-center rounded text-zinc-600 opacity-0 hover:bg-red-950/60 hover:text-red-200 group-hover/item:opacity-100"
+                  title={deleteItemLabel}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDeleteItem(key);
+                  }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              ) : (
+                <span className="mr-1 size-6 shrink-0" />
+              )}
+            </div>
+            );
+          })}
         </div>
       ) : null}
     </section>
@@ -880,10 +1209,12 @@ function FilterCombobox({
 function TagEditor({
   suggestions,
   tags,
+  rules,
   onChange
 }: {
   suggestions: string[];
   tags: string[];
+  rules?: MangaRules;
   onChange: (tags: string[]) => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -891,7 +1222,7 @@ function TagEditor({
   const visibleSuggestions = suggestions.filter((tag) => !normalizedTags.has(tag.toLowerCase())).slice(0, 12);
 
   function addTags(value: string) {
-    const nextTags = inputToTags(value);
+    const nextTags = inputToTags(value, rules);
     if (nextTags.length === 0) return;
     const existing = new Set(tags.map((tag) => tag.toLowerCase()));
     const merged = [...tags];
@@ -972,26 +1303,26 @@ function CategoryPicker({
     .slice(0, 80);
 
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       <input
-        className="w-full rounded border border-zinc-700 bg-[#0b0f14] px-2 py-2 outline-none focus:border-cyan-500"
+        className="w-full min-w-0 rounded border border-zinc-700 bg-[#0b0f14] px-2 py-2 outline-none focus:border-cyan-500"
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
       />
-      <div className="rounded border border-zinc-800 bg-[#0b0f14] p-2">
+      <div className="min-w-0 rounded border border-zinc-800 bg-[#0b0f14] p-2">
         <div className="mb-2 flex items-center gap-2 text-xs text-zinc-500">
           <span className="shrink-0">{UI.existingCategories}</span>
           <div className="relative min-w-0 flex-1">
             <Search className="absolute left-2 top-1.5 text-zinc-600" size={13} />
             <input
-              className="h-7 w-full rounded border border-zinc-800 bg-[#101722] pl-7 pr-2 text-xs outline-none focus:border-cyan-500"
+              className="h-7 w-full min-w-0 rounded border border-zinc-800 bg-[#101722] pl-7 pr-2 text-xs outline-none focus:border-cyan-500"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
             />
           </div>
         </div>
-        <div className="grid max-h-32 grid-cols-2 gap-1 overflow-auto pr-1 reader-scrollbar">
+        <div className="grid h-36 grid-cols-2 content-start gap-1 overflow-auto pr-1 reader-scrollbar [scrollbar-gutter:stable]">
           {visibleOptions.map(([name, count]) => (
             <button
               key={name}
@@ -1278,10 +1609,12 @@ export default function App() {
   const [scanProgress, setScanProgress] = useState<ScanProgress>(EMPTY_SCAN_PROGRESS);
   const [lastScanSummary, setLastScanSummary] = useState<ScanSummary>(EMPTY_SCAN_SUMMARY);
   const [isSkippedOpen, setIsSkippedOpen] = useState(false);
+  const [isHiddenOpen, setIsHiddenOpen] = useState(false);
   const [cacheMessage, setCacheMessage] = useState("");
   const [releaseType, setReleaseType] = useState("all");
   const [creator, setCreator] = useState("all");
   const [derivativeWork, setDerivativeWork] = useState("all");
+  const [character, setCharacter] = useState("all");
   const [language, setLanguage] = useState("all");
   const [tag, setTag] = useState("all");
   const [openFacets, setOpenFacets] = useState<Record<string, boolean>>({});
@@ -1296,6 +1629,7 @@ export default function App() {
   const wallScrollTopRef = useRef(0);
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
   const lastPageTurnAtRef = useRef(0);
+  const lastOpenedVolumeRef = useRef<{ id: string; time: number } | null>(null);
   const pagePreviewTargetPageRef = useRef<number | null>(0);
   const filterScrollMemoryRef = useRef<Record<string, number>>({});
   const pendingCoverThumbnailsRef = useRef<Map<string, string>>(new Map());
@@ -1303,58 +1637,117 @@ export default function App() {
   const pendingPageThumbnailsRef = useRef<Map<string, string>>(new Map());
   const pageThumbnailFrameRef = useRef(0);
 
+  const hiddenPathSet = useMemo(() => new Set(rules.hidden_paths), [rules.hidden_paths]);
+  const hiddenCount = hiddenPathSet.size;
+  const hiddenVolumes = useMemo(() => {
+    return rules.hidden_paths.map((path) => {
+      const volume = volumes.find((item) => item.folder_path === path);
+      return {
+        path,
+        title: volume ? applyRulesToVolume(volume, rules).title : pathTail(path)
+      };
+    });
+  }, [rules, volumes]);
   const effectiveVolumes = useMemo(
-    () => sortComicVolumes(volumes.map((volume) => applyRulesToVolume(volume, rules)), sortMode),
-    [rules, sortMode, volumes]
+    () =>
+      sortComicVolumes(
+        volumes.filter((volume) => !hiddenPathSet.has(volume.folder_path)).map((volume) => applyRulesToVolume(volume, rules)),
+        sortMode
+      ),
+    [hiddenPathSet, rules, sortMode, volumes]
   );
   const indexedVolumes = useMemo(() => effectiveVolumes.map(indexVolume), [effectiveVolumes]);
   const deferredQuery = useDeferredValue(query);
   const releaseFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, tag }),
-    [creator, deferredQuery, derivativeWork, indexedVolumes, language, tag]
+    () => filterIndexedVolumes(indexedVolumes, { character, creator, derivativeWork, language, query: deferredQuery, tag }),
+    [character, creator, deferredQuery, derivativeWork, indexedVolumes, language, tag]
   );
   const creatorFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { derivativeWork, language, query: deferredQuery, releaseType, tag }),
-    [deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]
+    () => filterIndexedVolumes(indexedVolumes, { character, derivativeWork, language, query: deferredQuery, releaseType, tag }),
+    [character, deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]
   );
   const derivativeFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, language, query: deferredQuery, releaseType, tag }),
-    [creator, deferredQuery, indexedVolumes, language, releaseType, tag]
+    () => filterIndexedVolumes(indexedVolumes, { character, creator, language, query: deferredQuery, releaseType, tag }),
+    [character, creator, deferredQuery, indexedVolumes, language, releaseType, tag]
+  );
+  const characterFacetItems = useMemo(
+    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType, tag }),
+    [creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]
   );
   const languageFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, query: deferredQuery, releaseType, tag }),
-    [creator, deferredQuery, derivativeWork, indexedVolumes, releaseType, tag]
+    () => filterIndexedVolumes(indexedVolumes, { character, creator, derivativeWork, query: deferredQuery, releaseType, tag }),
+    [character, creator, deferredQuery, derivativeWork, indexedVolumes, releaseType, tag]
   );
   const tagFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType }),
-    [creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType]
+    () => filterIndexedVolumes(indexedVolumes, { character, creator, derivativeWork, language, query: deferredQuery, releaseType }),
+    [character, creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType]
   );
   const releaseTypeCounts = useMemo(() => countBy(releaseFacetItems, (item) => item.meta.kind), [releaseFacetItems]);
+  const allReleaseTypeCounts = useMemo(() => countBy(indexedVolumes, (item) => item.meta.kind), [indexedVolumes]);
   const languageCounts = useMemo(() => countBy(languageFacetItems, (item) => item.meta.language), [languageFacetItems]);
-  const topTags = useMemo(() => {
+  const allLanguageCounts = useMemo(() => countBy(indexedVolumes, (item) => item.meta.language), [indexedVolumes]);
+  const allTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const item of tagFacetItems) {
-      for (const tag of displayTags(item.meta.tags)) {
+    for (const item of indexedVolumes) {
+      for (const tag of displayTags(item.meta.tags, rules)) {
         counts.set(tag, (counts.get(tag) ?? 0) + 1);
       }
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1] || naturalCompare(a[0], b[0]))
       .slice(0, 40);
-  }, [tagFacetItems]);
-  const topTagNames = useMemo(() => topTags.map(([name]) => name), [topTags]);
-  const topCreators = useMemo(() => {
-    return Array.from(countBy(creatorFacetItems, (item) => item.creatorName).entries())
+  }, [indexedVolumes, rules]);
+  const topTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of tagFacetItems) {
+      for (const tag of displayTags(item.meta.tags, rules)) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return applyFacetCounts(allTags, counts);
+  }, [allTags, rules, tagFacetItems]);
+  const allTagNames = useMemo(() => allTags.map(([name]) => name), [allTags]);
+  const allCreators = useMemo(() => {
+    return Array.from(countBy(indexedVolumes, (item) => item.creatorName).entries())
       .sort((a, b) => windowsNameCompare(a[0], b[0]) || b[1] - a[1]);
-  }, [creatorFacetItems]);
-  const topDerivativeWorks = useMemo(() => {
-    return Array.from(countBy(derivativeFacetItems, (item) => item.meta.parody).entries())
+  }, [indexedVolumes]);
+  const currentCreatorCounts = useMemo(() => countBy(creatorFacetItems, (item) => item.creatorName), [creatorFacetItems]);
+  const topCreators = useMemo(() => {
+    return applyFacetCounts(allCreators, currentCreatorCounts);
+  }, [allCreators, currentCreatorCounts]);
+  const allDerivativeWorks = useMemo(() => {
+    return Array.from(countBy(indexedVolumes, (item) => item.meta.parody).entries())
       .filter(([name]) => !isReleaseLikeLabel(name))
       .sort((a, b) => windowsNameCompare(a[0], b[0]) || b[1] - a[1]);
-  }, [derivativeFacetItems]);
+  }, [indexedVolumes]);
+  const currentDerivativeWorkCounts = useMemo(() => countBy(derivativeFacetItems, (item) => item.meta.parody), [derivativeFacetItems]);
+  const topDerivativeWorks = useMemo(() => {
+    return applyFacetCounts(allDerivativeWorks, currentDerivativeWorkCounts);
+  }, [allDerivativeWorks, currentDerivativeWorkCounts]);
+  const currentCharacterCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of characterFacetItems) {
+      for (const name of item.meta.characters ?? []) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [characterFacetItems]);
+  const allCharacters = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of indexedVolumes) {
+      for (const name of item.meta.characters ?? []) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => windowsNameCompare(a[0], b[0]) || b[1] - a[1]);
+  }, [indexedVolumes]);
+  const topCharacters = useMemo(() => applyFacetCounts(allCharacters, currentCharacterCounts), [allCharacters, currentCharacterCounts]);
+  const allCharacterNames = useMemo(() => allCharacters.map(([name]) => name), [allCharacters]);
   const filtered = useMemo(() => {
-    return filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType, tag });
-  }, [creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]);
+    return filterIndexedVolumes(indexedVolumes, { character, creator, derivativeWork, language, query: deferredQuery, releaseType, tag });
+  }, [character, creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]);
 
   const virtualGrid = useVirtualGrid(filtered.length);
   const pageGrid = useVirtualPageGrid(selected?.images.length ?? 0);
@@ -1385,12 +1778,19 @@ export default function App() {
         invoke<MangaRules>("load_rules", { root }),
         invoke<ComicVolume[]>("scan_library", { root })
       ]);
-      setRules(normalizeRules(nextRules));
+      const normalizedNextRules = normalizeRules(nextRules);
+      setRules(normalizedNextRules);
+      if (JSON.stringify(normalizedNextRules) !== JSON.stringify(nextRules)) {
+        void invoke("save_rules", { root, rules: normalizedNextRules }).catch((err) => {
+          setError(err instanceof Error ? err.message : String(err));
+        });
+      }
       setVolumes(result);
       setSelected(null);
       setPage(0);
       setCreator("all");
       setDerivativeWork("all");
+      setCharacter("all");
       setTag("all");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1432,8 +1832,83 @@ export default function App() {
 
   async function openVolume(volume: ComicVolume) {
     clearTextSelection();
+    const now = window.performance.now();
+    const lastOpened = lastOpenedVolumeRef.current;
+    if (lastOpened?.id === volume.id && now - lastOpened.time < 900) return;
+    lastOpenedVolumeRef.current = { id: volume.id, time: now };
     try {
       await invoke("open_folder", { path: volume.folder_path });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function hideVolume(volume: ComicVolume) {
+    clearTextSelection();
+    const nextRules = normalizeRules({
+      ...rules,
+      hidden_paths: [...rules.hidden_paths, volume.folder_path]
+    });
+    setContextMenu(null);
+    setRules(nextRules);
+    if (selected?.folder_path === volume.folder_path) {
+      closeReader();
+    }
+    setCacheMessage(`${UI.hiddenVolumes} ${nextRules.hidden_paths.length}`);
+    try {
+      await invoke("save_rules", { root, rules: nextRules });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function restoreHiddenVolume(path: string) {
+    const nextRules = normalizeRules({
+      ...rules,
+      hidden_paths: rules.hidden_paths.filter((item) => item !== path)
+    });
+    setRules(nextRules);
+    setCacheMessage(`${UI.hiddenVolumes} ${nextRules.hidden_paths.length}`);
+    if (nextRules.hidden_paths.length === 0) {
+      setIsHiddenOpen(false);
+    }
+    try {
+      await invoke("save_rules", { root, rules: nextRules });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function deleteTagEverywhere(tagName: string) {
+    const normalizedTag = tagName.trim().normalize("NFKC");
+    if (!normalizedTag) return;
+    if (!window.confirm(`从所有作品中删除标签「${tagName}」？`)) return;
+
+    const key = tagKey(normalizedTag);
+    const exactPattern = `^${escapeRegExp(normalizedTag)}$`;
+    const overrides = Object.fromEntries(
+      Object.entries(rules.overrides).map(([path, override]) => [
+        path,
+        {
+          ...override,
+          tags: override.tags.filter((tag) => tagKey(tag) !== key),
+          excluded_tags: (override.excluded_tags ?? []).filter((tag) => tagKey(tag) !== key)
+        }
+      ])
+    );
+    const nextRules = normalizeRules({
+      ...rules,
+      overrides,
+      ignored_tag_patterns: [...rules.ignored_tag_patterns, exactPattern]
+    });
+
+    setRules(nextRules);
+    if (tagKey(tag) === key) {
+      setTag("all");
+    }
+    setCacheMessage(`${UI.tagDeleted}: ${tagName}`);
+    try {
+      await invoke("save_rules", { root, rules: nextRules });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -1498,12 +1973,16 @@ export default function App() {
     const sourceVolume = volumes.find((item) => item.id === volume.id) ?? volume;
     const override = rules.overrides[sourceVolume.folder_path];
     const baseMeta = override ? { ...sourceVolume.meta, ...override } : sourceVolume.meta;
-    const originalCreator = normalizeCreatorName(baseMeta.circle, baseMeta.author);
+    const effectiveMeta = applyRulesToVolume(sourceVolume, rules).meta;
+    const originalCreator = normalizeCreatorName(baseMeta.circle, baseMeta.author, rules);
     const canonicalCreator = originalCreator ? rules.creator_aliases[originalCreator] ?? originalCreator : null;
     setContextMenu(null);
     setEditing({
       volume,
-      draft: makeEditableOverride(baseMeta, rules),
+      draft: {
+        ...makeEditableOverride(effectiveMeta, rules),
+        excluded_tags: override?.excluded_tags ?? []
+      },
       originalParody: baseMeta.parody,
       saveParodyAlias: false,
       originalCreator: canonicalCreator,
@@ -1513,19 +1992,32 @@ export default function App() {
 
   async function saveEditingRule() {
     if (!editing) return;
-    const draft = normalizeOverride(editing.draft);
+    const draft = normalizeOverride(editing.draft, rules);
+    const inheritedTags = extractCollectionTagsFromPath(editing.volume.folder_path, rules);
+    const draftTagKeys = new Set(draft.tags.map((tag) => tag.toLowerCase()));
+    const removedInheritedTags = inheritedTags.filter((tag) => !draftTagKeys.has(tag.toLowerCase()));
+    const keptInheritedTagKeys = new Set(inheritedTags.filter((tag) => draftTagKeys.has(tag.toLowerCase())).map((tag) => tag.toLowerCase()));
+    const excludedTags = uniqueSortedValues([
+      ...(draft.excluded_tags ?? []).filter((tag) => !keptInheritedTagKeys.has(tag.toLowerCase())),
+      ...removedInheritedTags
+    ]);
+    const savedDraft = {
+      ...draft,
+      excluded_tags: excludedTags,
+      tags: draft.tags.filter((tag) => !excludedTags.some((excluded) => excluded.toLowerCase() === tag.toLowerCase()))
+    };
 
     const parodyAliases = { ...rules.parody_aliases };
     if (
       editing.saveParodyAlias &&
       editing.originalParody &&
-      draft.parody &&
-      editing.originalParody !== draft.parody
+      savedDraft.parody &&
+      editing.originalParody !== savedDraft.parody
     ) {
-      parodyAliases[editing.originalParody] = draft.parody;
+      parodyAliases[editing.originalParody] = savedDraft.parody;
     }
     const creatorAliases = { ...rules.creator_aliases };
-    const nextCreator = normalizeCreatorName(draft.circle, draft.author);
+    const nextCreator = normalizeCreatorName(savedDraft.circle, savedDraft.author, rules);
     if (
       editing.saveCreatorAlias &&
       editing.originalCreator &&
@@ -1540,7 +2032,7 @@ export default function App() {
       version: 1,
       overrides: {
         ...rules.overrides,
-        [editing.volume.folder_path]: draft
+        [editing.volume.folder_path]: savedDraft
       },
       parody_aliases: parodyAliases,
       creator_aliases: creatorAliases
@@ -1551,15 +2043,15 @@ export default function App() {
     let nextDerivativeWork = derivativeWork;
     if (
       editing.originalParody &&
-      draft.parody &&
-      editing.originalParody !== draft.parody &&
+      savedDraft.parody &&
+      editing.originalParody !== savedDraft.parody &&
       derivativeWork === editing.originalParody
     ) {
       const currentFilterStillHasItems =
-        filterIndexedVolumes(nextIndexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType, tag }).length > 0;
+        filterIndexedVolumes(nextIndexedVolumes, { character, creator, derivativeWork, language, query: deferredQuery, releaseType, tag }).length > 0;
       if (!currentFilterStillHasItems) {
-        nextDerivativeWork = draft.parody;
-        setDerivativeWork(draft.parody);
+        nextDerivativeWork = savedDraft.parody;
+        setDerivativeWork(savedDraft.parody);
       }
     }
     if (
@@ -1571,6 +2063,7 @@ export default function App() {
       const currentFilterStillHasItems =
         filterIndexedVolumes(nextIndexedVolumes, {
           creator,
+          character,
           derivativeWork: nextDerivativeWork,
           language,
           query: deferredQuery,
@@ -1702,7 +2195,7 @@ export default function App() {
     wallScrollTopRef.current = 0;
     element.scrollTop = 0;
     virtualGrid.setViewport((value) => ({ ...value, scrollTop: 0 }));
-  }, [creator, derivativeWork, language, releaseType, sortMode, tag, deferredQuery, virtualGrid.scrollElementRef, virtualGrid.setViewport]);
+  }, [character, creator, derivativeWork, language, releaseType, sortMode, tag, deferredQuery, virtualGrid.scrollElementRef, virtualGrid.setViewport]);
 
   useLayoutEffect(() => {
     if (selected) return;
@@ -1751,18 +2244,19 @@ export default function App() {
 
   const translatedCount = languageCounts.get("zh") ?? 0;
   const languageUnknownCount = languageCounts.get("unknown") ?? 0;
-  const unsortedCount = releaseTypeCounts.get("unknown") ?? 0;
-  const releaseFacetOptions: Array<[string, number]> = releaseSection
-    .filter((key) => key !== "all")
-    .map((key): [string, number] => [key, releaseTypeCounts.get(key) ?? 0])
-    .filter(([, count]) => count > 0);
-  if (unsortedCount > 0 && !releaseFacetOptions.some(([key]) => key === "unknown")) {
-    releaseFacetOptions.push(["unknown", unsortedCount]);
+  const globalUnsortedCount = allReleaseTypeCounts.get("unknown") ?? 0;
+  const releaseFacetKeys = releaseSection.filter((key) => key !== "all" && (allReleaseTypeCounts.get(key) ?? 0) > 0);
+  if (globalUnsortedCount > 0 && !releaseFacetKeys.includes("unknown")) {
+    releaseFacetKeys.push("unknown");
   }
+  const releaseFacetOptions: Array<[string, number]> = releaseFacetKeys.map((key): [string, number] => [
+    key,
+    releaseTypeCounts.get(key) ?? 0
+  ]);
   const languageFacetOptions = ([
     ["zh", translatedCount],
     ["unknown", languageUnknownCount]
-  ] as Array<[string, number]>).filter(([, count]) => count > 0);
+  ] as Array<[string, number]>).filter(([key]) => (allLanguageCounts.get(key) ?? 0) > 0);
   const firstVirtualIndex = virtualGrid.layout.startIndex;
   const firstPageVirtualIndex = pageGrid.layout.startIndex;
   const scanPercent =
@@ -1834,6 +2328,7 @@ export default function App() {
                 setLanguage("all");
                 setCreator("all");
                 setDerivativeWork("all");
+                setCharacter("all");
                 setTag("all");
               }}
             >
@@ -1868,7 +2363,7 @@ export default function App() {
             />
             <FacetSection
               allCount={creatorFacetItems.length}
-              allLabel={UI.allCreators}
+              allLabel={UI.all}
               isOpen={Boolean(openFacets.creator)}
               items={topCreators}
               onChange={setCreator}
@@ -1879,7 +2374,7 @@ export default function App() {
             />
             <FacetSection
               allCount={derivativeFacetItems.length}
-              allLabel={UI.allDerivative}
+              allLabel={UI.all}
               isOpen={Boolean(openFacets.derivative)}
               items={topDerivativeWorks}
               onChange={setDerivativeWork}
@@ -1889,11 +2384,24 @@ export default function App() {
               value={derivativeWork}
             />
             <FacetSection
+              allCount={characterFacetItems.length}
+              allLabel={UI.all}
+              isOpen={Boolean(openFacets.character)}
+              items={topCharacters}
+              onChange={setCharacter}
+              onToggle={() => toggleFacet("character")}
+              resetLabel={UI.reset}
+              title={UI.characters}
+              value={character}
+            />
+            <FacetSection
               allCount={tagFacetItems.length}
-              allLabel={UI.allTags}
+              allLabel={UI.all}
+              deleteItemLabel={UI.deleteTag}
               isOpen={Boolean(openFacets.tag)}
               items={topTags}
               onChange={setTag}
+              onDeleteItem={(value) => void deleteTagEverywhere(value)}
               onToggle={() => toggleFacet("tag")}
               resetLabel={UI.reset}
               title={UI.tags}
@@ -1924,6 +2432,42 @@ export default function App() {
               {isClearingCache ? UI.clearingCache : UI.clearCache}
             </button>
             {cacheMessage ? <div className="mt-2 text-xs text-zinc-500">{cacheMessage}</div> : null}
+            {hiddenCount > 0 ? (
+              <div className="mt-2 rounded border border-zinc-700 text-xs text-zinc-400">
+                <button
+                  className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-zinc-800"
+                  onClick={() => setIsHiddenOpen((value) => !value)}
+                  disabled={isLoading}
+                >
+                  <span>{UI.hiddenVolumes}</span>
+                  <span className="tabular-nums">
+                    {hiddenCount} / {isHiddenOpen ? "收起" : "展开"}
+                  </span>
+                </button>
+                {isHiddenOpen ? (
+                  <div className="max-h-72 space-y-1 overflow-auto border-t border-zinc-800 p-2 reader-scrollbar">
+                    {hiddenVolumes.map((item) => (
+                      <div key={item.path} className="rounded bg-black/20 p-2">
+                        <div className="mb-2 truncate text-zinc-300" title={item.title}>
+                          {item.title}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className="min-w-0 flex-1 truncate text-[11px] text-zinc-600" title={item.path}>
+                            {pathTail(item.path)}
+                          </div>
+                          <button
+                            className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                            onClick={() => void restoreHiddenVolume(item.path)}
+                          >
+                            {UI.restore}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {skippedTotal > 0 ? (
               <div className="mt-2 rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-100">
                 <button
@@ -2022,7 +2566,7 @@ export default function App() {
               {readerView === "preview" ? (
                 <div
                   ref={pageGrid.scrollRef}
-                  className="min-h-0 flex-1 overflow-auto bg-[#0b0f14] [overflow-anchor:none] reader-scrollbar"
+                  className="min-h-0 flex-1 overflow-y-scroll overflow-x-hidden bg-[#0b0f14] [overflow-anchor:none] [scrollbar-gutter:stable] reader-scrollbar"
                   onScroll={(event) => {
                     const element = event.currentTarget;
                     pageGrid.setViewport((value) => ({
@@ -2080,7 +2624,7 @@ export default function App() {
                 <div className="flex min-h-0 flex-1 flex-col bg-black">
                   <div
                     ref={readerScrollRef}
-                    className="min-h-0 flex-1 cursor-pointer overflow-auto reader-scrollbar"
+                    className="min-h-0 flex-1 cursor-pointer overflow-y-scroll overflow-x-hidden [scrollbar-gutter:stable] reader-scrollbar"
                     onClick={turnPageFromReaderClick}
                   >
                     {currentImage && readerDisplayPath ? (
@@ -2153,7 +2697,7 @@ export default function App() {
 
               <div
                 ref={virtualGrid.scrollRef}
-                className="min-h-0 flex-1 overflow-auto reader-scrollbar"
+                className="min-h-0 flex-1 overflow-y-scroll overflow-x-hidden [scrollbar-gutter:stable] reader-scrollbar"
                 onScroll={(event) => {
                   const element = event.currentTarget;
                   wallScrollTopRef.current = element.scrollTop;
@@ -2218,6 +2762,11 @@ export default function App() {
                             {volume.meta.parody ? (
                               <span className="truncate rounded bg-cyan-950/60 px-1.5 py-0.5 text-cyan-200">{volume.meta.parody}</span>
                             ) : null}
+                            {volume.meta.characters?.[0] ? (
+                              <span className="truncate rounded bg-fuchsia-950/60 px-1.5 py-0.5 text-fuchsia-200">
+                                {volume.meta.characters[0]}
+                              </span>
+                            ) : null}
                           </div>
                           <div className="flex items-center justify-between text-xs text-zinc-500">
                             <span>{volume.meta.language === "zh" ? UI.chineseTl : UI.languageUnknown}</span>
@@ -2255,6 +2804,12 @@ export default function App() {
             onClick={() => openEditor(contextMenu.volume)}
           >
             {UI.editMeta}
+          </button>
+          <button
+            className="w-full rounded px-3 py-2 text-left text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            onClick={() => void hideVolume(contextMenu.volume)}
+          >
+            {UI.hideVolume}
           </button>
         </div>
       ) : null}
@@ -2322,14 +2877,14 @@ export default function App() {
               <div className="col-span-2 space-y-1">
                 <span className="text-xs text-zinc-500">{UI.allCreators}</span>
                 <CategoryPicker
-                  options={topCreators}
+                  options={allCreators}
                   value={editing.draft.circle ?? ""}
                   placeholder={UI.allCreators}
                   onChange={(value) => setEditing({ ...editing, draft: { ...editing.draft, author: null, circle: value || null } })}
                 />
                 {editing.originalCreator &&
                 editing.draft.circle &&
-                editing.originalCreator !== normalizeCreatorName(editing.draft.circle, editing.draft.author) ? (
+                editing.originalCreator !== normalizeCreatorName(editing.draft.circle, editing.draft.author, rules) ? (
                   <label className="flex items-center gap-2 pt-1 text-xs text-zinc-400">
                     <input
                       type="checkbox"
@@ -2337,7 +2892,7 @@ export default function App() {
                       onChange={(event) => setEditing({ ...editing, saveCreatorAlias: event.target.checked })}
                     />
                     <span>
-                      {UI.saveCreatorAlias}: {editing.originalCreator} -&gt; {normalizeCreatorName(editing.draft.circle, editing.draft.author)}
+                      {UI.saveCreatorAlias}: {editing.originalCreator} -&gt; {normalizeCreatorName(editing.draft.circle, editing.draft.author, rules)}
                     </span>
                   </label>
                 ) : null}
@@ -2373,7 +2928,7 @@ export default function App() {
               <div className="space-y-1">
                 <span className="text-xs text-zinc-500">{UI.derivative}</span>
                 <CategoryPicker
-                  options={topDerivativeWorks}
+                  options={allDerivativeWorks}
                   value={editing.draft.parody ?? ""}
                   placeholder={UI.derivative}
                   onChange={(value) => setEditing({ ...editing, draft: { ...editing.draft, parody: value || null } })}
@@ -2405,10 +2960,20 @@ export default function App() {
                 </select>
               </label>
               <label className="col-span-2 space-y-1">
+                <span className="text-xs text-zinc-500">{UI.characters}</span>
+                <TagEditor
+                  suggestions={allCharacterNames}
+                  tags={editing.draft.characters ?? []}
+                  rules={rules}
+                  onChange={(characters) => setEditing({ ...editing, draft: { ...editing.draft, characters } })}
+                />
+              </label>
+              <label className="col-span-2 space-y-1">
                 <span className="text-xs text-zinc-500">{UI.tags}</span>
                 <TagEditor
-                  suggestions={topTagNames}
+                  suggestions={allTagNames}
                   tags={editing.draft.tags}
+                  rules={rules}
                   onChange={(tags) => setEditing({ ...editing, draft: { ...editing.draft, tags } })}
                 />
               </label>
