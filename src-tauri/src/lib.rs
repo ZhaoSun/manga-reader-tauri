@@ -5,6 +5,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    process::Command,
     time::UNIX_EPOCH,
 };
 use image::GenericImageView;
@@ -58,31 +59,10 @@ struct ThumbnailJob {
     title: String,
 }
 
-#[derive(Clone, Debug)]
-struct PageThumbnailJob {
-    volume_id: String,
-    index: usize,
-    source: String,
-}
-
 #[derive(Clone, Debug, Serialize)]
 struct ThumbnailReady {
     volume_id: String,
     thumbnail_path: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct PageThumbnailReady {
-    volume_id: String,
-    index: usize,
-    source_path: String,
-    thumbnail_path: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-struct ReaderImageReady {
-    source_path: String,
-    display_path: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -375,11 +355,7 @@ fn clear_thumbnail_cache(app: tauri::AppHandle) -> Result<usize, String> {
         .path()
         .app_cache_dir()
         .map_err(|error| error.to_string())?;
-    let thumbnail_dirs = [
-        cache_dir.join("cover-thumbnails"),
-        cache_dir.join("page-thumbnails"),
-        cache_dir.join("reader-images"),
-    ];
+    let thumbnail_dirs = [cache_dir.join("cover-thumbnails")];
     let mut removed = 0usize;
 
     for thumbnail_dir in thumbnail_dirs {
@@ -401,68 +377,21 @@ fn clear_thumbnail_cache(app: tauri::AppHandle) -> Result<usize, String> {
 }
 
 #[tauri::command]
-fn prepare_page_thumbnails(
-    app: tauri::AppHandle,
-    volume_id: String,
-    images: Vec<String>,
-) -> Result<Vec<PageThumbnailReady>, String> {
-    let thumbnail_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|error| error.to_string())?
-        .join("page-thumbnails");
-
-    let mut ready = Vec::new();
-    let mut jobs = Vec::new();
-
-    for (index, source) in images.into_iter().enumerate() {
-        if let Some(path) = existing_page_thumbnail(&source, &thumbnail_dir) {
-            ready.push(PageThumbnailReady {
-                volume_id: volume_id.clone(),
-                index,
-                source_path: source,
-                thumbnail_path: path,
-            });
-        } else {
-            jobs.push(PageThumbnailJob {
-                volume_id: volume_id.clone(),
-                index,
-                source,
-            });
-        }
+fn open_folder(path: String) -> Result<(), String> {
+    let folder = PathBuf::from(path);
+    if !folder.exists() {
+        return Err("Folder does not exist".to_string());
+    }
+    if !folder.is_dir() {
+        return Err("Path is not a folder".to_string());
     }
 
-    if !jobs.is_empty() {
-        let page_app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            generate_page_thumbnail_jobs(page_app, jobs, thumbnail_dir);
-        });
-    }
+    Command::new("explorer")
+        .arg(folder)
+        .spawn()
+        .map_err(|error| format!("Failed to open folder: {error}"))?;
 
-    Ok(ready)
-}
-
-#[tauri::command]
-async fn prepare_reader_image(app: tauri::AppHandle, source: String) -> Result<ReaderImageReady, String> {
-    let source_path = source.clone();
-    let display_path = tauri::async_runtime::spawn_blocking(move || {
-        let image_dir = app
-            .path()
-            .app_cache_dir()
-            .map_err(|error| error.to_string())?
-            .join("reader-images");
-
-        Ok::<String, String>(make_reader_image(&source, &image_dir)
-            .map(|result| result.path)
-            .unwrap_or(source))
-    })
-    .await
-    .map_err(|error| format!("Reader image task failed: {error}"))??;
-
-    Ok(ReaderImageReady {
-        source_path,
-        display_path,
-    })
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -494,13 +423,6 @@ fn cleanup_partial_thumbnails(thumbnail_dir: &Path) {
 
 fn existing_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<String> {
     let thumbnail_path = thumbnail_path_for_source(source, thumbnail_dir)?;
-    thumbnail_path
-        .exists()
-        .then(|| thumbnail_path.to_string_lossy().to_string())
-}
-
-fn existing_page_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<String> {
-    let thumbnail_path = page_thumbnail_path_for_source(source, thumbnail_dir)?;
     thumbnail_path
         .exists()
         .then(|| thumbnail_path.to_string_lossy().to_string())
@@ -569,22 +491,6 @@ fn generate_thumbnail_jobs(app: tauri::AppHandle, jobs: Vec<ThumbnailJob>, thumb
     );
 }
 
-fn generate_page_thumbnail_jobs(app: tauri::AppHandle, jobs: Vec<PageThumbnailJob>, thumbnail_dir: PathBuf) {
-    for job in jobs {
-        if let Some(result) = make_page_thumbnail(&job.source, &thumbnail_dir) {
-            let _ = app.emit(
-                "page-thumbnail-ready",
-                PageThumbnailReady {
-                    volume_id: job.volume_id,
-                    index: job.index,
-                    source_path: job.source,
-                    thumbnail_path: result.path,
-                },
-            );
-        }
-    }
-}
-
 fn thumbnail_path_for_source(source: &str, thumbnail_dir: &Path) -> Option<PathBuf> {
     const COVER_CROP_VERSION: &str = "cover-crop-left-25-v1";
 
@@ -600,40 +506,6 @@ fn thumbnail_path_for_source(source: &str, thumbnail_dir: &Path) -> Option<PathB
         .hash(&mut hasher);
 
     Some(thumbnail_dir.join(format!("{:016x}.jpg", hasher.finish())))
-}
-
-fn page_thumbnail_path_for_source(source: &str, thumbnail_dir: &Path) -> Option<PathBuf> {
-    const PAGE_THUMB_VERSION: &str = "page-thumb-fit-360x520-v1";
-
-    let source_path = Path::new(source);
-    let metadata = fs::metadata(source_path).ok()?;
-    let mut hasher = DefaultHasher::new();
-    PAGE_THUMB_VERSION.hash(&mut hasher);
-    source.hash(&mut hasher);
-    metadata.len().hash(&mut hasher);
-    metadata
-        .modified()
-        .ok()
-        .hash(&mut hasher);
-
-    Some(thumbnail_dir.join(format!("{:016x}.jpg", hasher.finish())))
-}
-
-fn reader_image_path_for_source(source: &str, image_dir: &Path) -> Option<PathBuf> {
-    const READER_IMAGE_VERSION: &str = "reader-fit-1800x6000-v1";
-
-    let source_path = Path::new(source);
-    let metadata = fs::metadata(source_path).ok()?;
-    let mut hasher = DefaultHasher::new();
-    READER_IMAGE_VERSION.hash(&mut hasher);
-    source.hash(&mut hasher);
-    metadata.len().hash(&mut hasher);
-    metadata
-        .modified()
-        .ok()
-        .hash(&mut hasher);
-
-    Some(image_dir.join(format!("{:016x}.jpg", hasher.finish())))
 }
 
 fn make_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<ThumbnailResult> {
@@ -659,74 +531,6 @@ fn make_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<ThumbnailResult>
 
     Some(ThumbnailResult {
         path: thumbnail_path.to_string_lossy().to_string(),
-        from_cache: false,
-    })
-}
-
-fn make_page_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<ThumbnailResult> {
-    const PAGE_THUMB_WIDTH: u32 = 360;
-    const PAGE_THUMB_HEIGHT: u32 = 520;
-
-    let source_path = Path::new(source);
-    let thumbnail_path = page_thumbnail_path_for_source(source, thumbnail_dir)?;
-    if thumbnail_path.exists() {
-        return Some(ThumbnailResult {
-            path: thumbnail_path.to_string_lossy().to_string(),
-            from_cache: true,
-        });
-    }
-
-    fs::create_dir_all(thumbnail_dir).ok()?;
-    let temp_path = thumbnail_path.with_extension("tmp");
-    let reader = image::ImageReader::open(source_path).ok()?;
-    let image = reader.decode().ok()?;
-    let thumbnail = image.resize(PAGE_THUMB_WIDTH, PAGE_THUMB_HEIGHT, image::imageops::FilterType::Triangle);
-    let mut file = fs::File::create(&temp_path).ok()?;
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 76);
-    encoder.encode_image(&thumbnail).ok()?;
-    drop(file);
-    fs::rename(&temp_path, &thumbnail_path).ok()?;
-
-    Some(ThumbnailResult {
-        path: thumbnail_path.to_string_lossy().to_string(),
-        from_cache: false,
-    })
-}
-
-fn make_reader_image(source: &str, image_dir: &Path) -> Option<ThumbnailResult> {
-    const READER_MAX_WIDTH: u32 = 1800;
-    const READER_MAX_HEIGHT: u32 = 6000;
-
-    let source_path = Path::new(source);
-    let image_path = reader_image_path_for_source(source, image_dir)?;
-    if image_path.exists() {
-        return Some(ThumbnailResult {
-            path: image_path.to_string_lossy().to_string(),
-            from_cache: true,
-        });
-    }
-
-    let reader = image::ImageReader::open(source_path).ok()?;
-    let image = reader.decode().ok()?;
-    let (width, height) = image.dimensions();
-    if width <= READER_MAX_WIDTH && height <= READER_MAX_HEIGHT {
-        return Some(ThumbnailResult {
-            path: source.to_string(),
-            from_cache: true,
-        });
-    }
-
-    fs::create_dir_all(image_dir).ok()?;
-    let temp_path = image_path.with_extension("tmp");
-    let display_image = image.resize(READER_MAX_WIDTH, READER_MAX_HEIGHT, image::imageops::FilterType::Triangle);
-    let mut file = fs::File::create(&temp_path).ok()?;
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 84);
-    encoder.encode_image(&display_image).ok()?;
-    drop(file);
-    fs::rename(&temp_path, &image_path).ok()?;
-
-    Some(ThumbnailResult {
-        path: image_path.to_string_lossy().to_string(),
         from_cache: false,
     })
 }
@@ -961,8 +765,8 @@ fn parse_name_meta(folder_name: &str) -> NameMeta {
     if event.as_deref().is_some_and(is_collection_label_v2) {
         event = None;
     }
-    let kind_event = event.clone();
-    let is_magazine_or_short_event = kind_event.as_deref().is_some_and(is_magazine_or_short_label_v2);
+    let release_event = event.clone();
+    let is_magazine_or_short_event = release_event.as_deref().is_some_and(is_magazine_or_short_label_v2);
 
     let leading_title_tag = take_leading_title_tag(rest);
     let (parody_raw, title_part) = split_title_and_parody(rest);
@@ -977,6 +781,9 @@ fn parse_name_meta(folder_name: &str) -> NameMeta {
             .filter(|value| !value.trim().is_empty() && !is_release_like_v2(value))
             .map(|value| value.trim().to_string());
         parody = None;
+    } else if let Some(issue_label) = parody_raw.as_deref().filter(|value| is_magazine_issue_label(value)) {
+        event = Some(issue_label.trim().to_string());
+        parody = None;
     }
 
     let mut tags = Vec::new();
@@ -988,8 +795,9 @@ fn parse_name_meta(folder_name: &str) -> NameMeta {
     tags.extend(extract_groups(&raw_name, '\u{3010}', '\u{3011}'));
 
     let (circle, author) = split_circle_author(circle_author.as_deref());
-    let kind = classify_kind_v2(kind_event.as_deref(), circle_author.as_deref(), &raw_name);
+    let kind = classify_kind_v2(event.as_deref(), circle_author.as_deref(), &raw_name);
     let language = detect_language(&raw_name, &tags);
+    tags.retain(|tag| !is_translation_tag(tag));
     let display_title = clean_title(title_part);
     let group_key = make_group_key(&display_title, parody.as_deref(), circle.as_deref());
 
@@ -1263,7 +1071,7 @@ fn classify_kind_v2(event: Option<&str>, circle_author: Option<&str>, raw_name: 
 
     if is_commercial_book_label_v2(event_text) {
         "commercial_book".to_string()
-    } else if is_magazine_or_short_label_v2(event_text) {
+    } else if is_magazine_or_short_label_v2(event_text) || is_magazine_issue_label(event_text) {
         "magazine_short".to_string()
     } else if is_release_like_v2(event_text) {
         "doujin_event".to_string()
@@ -1302,6 +1110,59 @@ fn is_magazine_or_short_label_v2(value: &str) -> bool {
     contains_any(value, &["雑誌", "雜誌", "杂志", "短篇", "短編", "闆戣", "闆滆", "鐭"])
 }
 
+fn is_magazine_issue_label(value: &str) -> bool {
+    let text = value.trim();
+    if text.is_empty() {
+        return false;
+    }
+
+    let chars = text.chars().collect::<Vec<_>>();
+    for (month_marker, ch) in chars.iter().enumerate() {
+        if *ch != '月' {
+            continue;
+        }
+
+        let mut month_start = month_marker;
+        while month_start > 0 && chars[month_start - 1].is_ascii_digit() {
+            month_start -= 1;
+        }
+        let month_digits = month_marker.saturating_sub(month_start);
+        if !(1..=2).contains(&month_digits) {
+            continue;
+        }
+
+        let mut suffix = month_marker + 1;
+        while suffix < chars.len() && chars[suffix].is_whitespace() {
+            suffix += 1;
+        }
+        if suffix >= chars.len() || !matches!(chars[suffix], '号' | '號') {
+            continue;
+        }
+
+        let has_year = month_start >= 5
+            && chars[month_start - 1] == '年'
+            && chars[month_start - 5..month_start - 1]
+                .iter()
+                .all(|candidate| candidate.is_ascii_digit());
+        let prefix = chars[..month_start].iter().collect::<String>();
+        if has_year || looks_like_magazine_title(&prefix) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn looks_like_magazine_title(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.contains("comic")
+        || lower.contains("hotmilk")
+        || lower.contains("angel")
+        || lower.contains("sigma")
+        || lower.contains("megastore")
+        || contains_any(value, &["コミック", "メガストア", "マショウ", "阿吽", "阿呍", "華漫", "倶楽部", "俱楽部"])
+}
+
 fn is_year_or_date_label(value: &str) -> bool {
     let text = value.trim();
     let digits = text.chars().filter(|ch| ch.is_ascii_digit()).count();
@@ -1333,6 +1194,18 @@ fn detect_language(raw_name: &str, tags: &[String]) -> String {
     } else {
         "unknown".to_string()
     }
+}
+
+fn is_translation_tag(value: &str) -> bool {
+    let key = normalize_alias_key(value);
+    key == "chinese"
+        || key.contains("中国翻")
+        || key.contains("中國翻")
+        || key.contains("汉化")
+        || key.contains("漢化")
+        || key.contains("中文")
+        || key.contains("翻译")
+        || key.contains("翻訳")
 }
 
 fn canonicalize_parody(value: &str) -> String {
@@ -1450,8 +1323,7 @@ pub fn run() {
             load_rules,
             save_rules,
             clear_thumbnail_cache,
-            prepare_page_thumbnails,
-            prepare_reader_image
+            open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1474,7 +1346,7 @@ mod tests {
         assert_eq!(meta.display_title, "Another Personality");
         assert_eq!(meta.parody.as_deref(), Some("Fate/Grand Order"));
         assert_eq!(meta.language, "zh");
-        assert_eq!(meta.tags, vec!["DL版".to_string(), "中国翻訳".to_string()]);
+        assert_eq!(meta.tags, vec!["DL版".to_string()]);
     }
 
     #[test]
@@ -1487,7 +1359,7 @@ mod tests {
         assert_eq!(meta.author.as_deref(), Some("珍緑"));
         assert_eq!(meta.display_title, "婦長の搾精療法");
         assert_eq!(meta.parody.as_deref(), Some("Fate/Grand Order"));
-        assert_eq!(meta.tags, vec!["中国翻訳".to_string(), "DL版".to_string()]);
+        assert_eq!(meta.tags, vec!["DL版".to_string()]);
     }
 
     #[test]
@@ -1561,7 +1433,7 @@ mod tests {
 
         assert_eq!(meta.circle.as_deref(), Some("御堂つかさ"));
         assert_eq!(meta.display_title, "[M] MUSEUM");
-        assert_eq!(meta.tags, vec!["汉化".to_string(), "高清".to_string()]);
+        assert_eq!(meta.tags, vec!["高清".to_string()]);
     }
 
     #[test]
@@ -1581,6 +1453,31 @@ mod tests {
 
         assert_eq!(meta.kind, "magazine_short");
         assert_eq!(meta.event.as_deref(), Some("COMIC Example 2020年05月号"));
+        assert_eq!(meta.display_title, "Short Story");
+        assert_eq!(meta.parody, None);
+    }
+
+    #[test]
+    fn moves_year_month_magazine_issue_to_event() {
+        let meta = parse_name_meta("[Sample] Short Story (COMIC HOTMILK 2010\u{5e74}10\u{6708}\u{53f7}) [DL\u{7248}]");
+
+        assert_eq!(meta.kind, "magazine_short");
+        assert_eq!(meta.event.as_deref(), Some("COMIC HOTMILK 2010\u{5e74}10\u{6708}\u{53f7}"));
+        assert_eq!(meta.display_title, "Short Story");
+        assert_eq!(meta.parody, None);
+    }
+
+    #[test]
+    fn moves_month_only_comic_magazine_issue_to_event() {
+        let meta = parse_name_meta(
+            "[Sample] Short Story (\u{30b3}\u{30df}\u{30c3}\u{30af}\u{30e1}\u{30ac}\u{30b9}\u{30c8}\u{30a2}10\u{6708}\u{53f7})",
+        );
+
+        assert_eq!(meta.kind, "magazine_short");
+        assert_eq!(
+            meta.event.as_deref(),
+            Some("\u{30b3}\u{30df}\u{30c3}\u{30af}\u{30e1}\u{30ac}\u{30b9}\u{30c8}\u{30a2}10\u{6708}\u{53f7}")
+        );
         assert_eq!(meta.display_title, "Short Story");
         assert_eq!(meta.parody, None);
     }

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
@@ -103,6 +104,7 @@ type FilterOptions = {
   creator?: string;
   derivativeWork?: string;
   language?: string;
+  tag?: string;
   query?: string;
 };
 
@@ -178,6 +180,7 @@ const UI = {
   scanning: "\u626b\u63cf\u4e2d",
   clearCache: "\u6e05\u7a7a\u5c01\u9762\u7f13\u5b58",
   clearingCache: "\u6e05\u7406\u4e2d",
+  reset: "\u91cd\u7f6e",
   confirmClearCacheTitle: "\u786e\u8ba4\u6e05\u7a7a\u7f13\u5b58",
   confirmClearCacheBody: "\u6e05\u7a7a\u540e\u5c01\u9762\u548c\u9875\u9762\u9884\u89c8\u7f29\u7565\u56fe\u9700\u8981\u91cd\u65b0\u751f\u6210\uff0c\u4e0b\u6b21\u52a0\u8f7d\u4f1a\u660e\u663e\u53d8\u6162\u3002",
   confirmClearCacheAction: "\u786e\u8ba4\u6e05\u7a7a",
@@ -209,6 +212,7 @@ const UI = {
   tags: "\u6807\u7b7e",
   wall: "\u56fe\u5899",
   existingCategories: "\u5df2\u6709\u5206\u7c7b",
+  openFolder: "\u6253\u5f00\u6587\u4ef6\u5939",
   back: "\u8fd4\u56de\u56fe\u5899",
   pagePreview: "\u9875\u9762\u9884\u89c8",
   startReading: "\u5f00\u59cb\u9605\u8bfb",
@@ -216,6 +220,7 @@ const UI = {
   pageCount: "\u9875",
   allDerivative: "\u5168\u90e8\u884d\u751f\u539f\u4f5c",
   allCreators: "\u5168\u90e8\u4f5c\u8005 / \u793e\u56e2",
+  allTags: "\u5168\u90e8\u6807\u7b7e",
   search: "\u641c\u7d22\u6807\u9898\u3001\u4f5c\u8005\u3001\u793e\u56e2\u3001\u53d1\u884c\u65b9\u5f0f\u3001\u884d\u751f\u539f\u4f5c\u3001\u6807\u7b7e",
   empty: "\u8f93\u5165\u672c\u5730\u6f2b\u753b\u6839\u76ee\u5f55\uff0c\u7136\u540e\u626b\u63cf\u76ee\u5f55\u3002",
   noImages: "\u6ca1\u6709\u56fe\u7247",
@@ -230,6 +235,9 @@ const UI = {
 };
 
 const SAMPLE_ROOT = "";
+const STORAGE_KEYS = {
+  libraryRoot: "manga-reader.libraryRoot"
+};
 
 const releaseTypeLabels: Record<string, string> = {
   all: UI.all,
@@ -393,6 +401,27 @@ function isMagazineShortLabel(value: string | null) {
   return Boolean(value && /雑誌|雜誌|杂志|短篇|短編/.test(value));
 }
 
+function isTranslationTag(value: string) {
+  const compact = value
+    .normalize("NFKC")
+    .replace(/[\s_\-()[\]\u3010\u3011\u30fb.]/g, "")
+    .toLowerCase();
+  return (
+    compact === "chinese" ||
+    compact.includes("\u4e2d\u56fd\u7ffb") ||
+    compact.includes("\u4e2d\u570b\u7ffb") ||
+    compact.includes("\u6c49\u5316") ||
+    compact.includes("\u6f22\u5316") ||
+    compact.includes("\u4e2d\u6587") ||
+    compact.includes("\u7ffb\u8bd1") ||
+    compact.includes("\u7ffb\u8a33")
+  );
+}
+
+function displayTags(tags: string[]) {
+  return tags.filter((tag) => !isTranslationTag(tag));
+}
+
 function cleanEventLabel(value: string | null) {
   const trimmed = value?.trim() || null;
   return trimmed && !isCollectionLabel(trimmed) && !isMagazineShortLabel(trimmed) ? trimmed : null;
@@ -411,7 +440,7 @@ function makeOverride(meta: NameMeta): NameMetaOverride {
     author: null,
     parody: meta.parody,
     language: meta.language,
-    tags: meta.tags,
+    tags: displayTags(meta.tags),
     display_title: meta.display_title
   };
 }
@@ -437,7 +466,7 @@ function normalizeOverride(override: NameMetaOverride): NameMetaOverride {
     author: null,
     parody: override.parody?.trim() || null,
     display_title: override.display_title.trim() || "Untitled",
-    tags: override.tags.map((tag) => tag.trim()).filter(Boolean)
+    tags: displayTags(override.tags.map((tag) => tag.trim()).filter(Boolean))
   };
 }
 
@@ -474,6 +503,7 @@ function applyRulesToVolume(volume: ComicVolume, rules: MangaRules): ComicVolume
     circle: displayedCreator ?? baseMeta.circle,
     author: displayedCreator ? null : baseMeta.author,
     parody,
+    tags: displayTags(baseMeta.tags),
     group_key: makeGroupKey(baseMeta.display_title, parody, displayedCreator ?? baseMeta.circle)
   };
 
@@ -533,7 +563,7 @@ function inputToTags(value: string) {
   return value
     .split(/[\/,，、]/)
     .map((tag) => tag.trim())
-    .filter(Boolean);
+    .filter((tag) => tag && !isTranslationTag(tag));
 }
 
 function indexVolume(volume: ComicVolume): IndexedComicVolume {
@@ -548,7 +578,7 @@ function indexVolume(volume: ComicVolume): IndexedComicVolume {
     meta.parody,
     meta.event,
     releaseTypeLabels[meta.kind],
-    ...meta.tags
+    ...displayTags(meta.tags)
   ]
     .filter(Boolean)
     .join(" ")
@@ -569,6 +599,7 @@ function filterIndexedVolumes(items: IndexedComicVolume[], options: FilterOption
     if (options.creator && options.creator !== "all" && item.creatorName !== options.creator) return false;
     if (options.derivativeWork && options.derivativeWork !== "all" && meta.parody !== options.derivativeWork) return false;
     if (options.language && options.language !== "all" && meta.language !== options.language) return false;
+    if (options.tag && options.tag !== "all" && !displayTags(meta.tags).includes(options.tag)) return false;
     if (!text) return true;
 
     return item.searchText.includes(text);
@@ -612,6 +643,96 @@ function skippedBucketExtensions(bucket: SkippedFileBucket) {
     .slice(0, 6)
     .map(([extension, count]) => `${extension} ${count}`)
     .join(" / ");
+}
+
+function FacetSection({
+  title,
+  allLabel,
+  allCount,
+  items,
+  value,
+  onChange,
+  isOpen,
+  onToggle,
+  resetLabel,
+  getLabel = (key) => key
+}: {
+  title: string;
+  allLabel: string;
+  allCount: number;
+  items: Array<[string, number]>;
+  value: string;
+  onChange: (value: string) => void;
+  isOpen: boolean;
+  onToggle: () => void;
+  resetLabel: string;
+  getLabel?: (key: string) => string;
+}) {
+  const activeLabel = value === "all" ? allLabel : getLabel(value);
+  const hasActiveFilter = value !== "all";
+
+  return (
+    <section className="border-t border-zinc-800 py-1.5">
+      <button
+        className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-zinc-800"
+        onClick={onToggle}
+        title={activeLabel}
+      >
+        {isOpen ? <ChevronDown size={14} className="shrink-0 text-zinc-500" /> : <ChevronRight size={14} className="shrink-0 text-zinc-500" />}
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold text-zinc-300">{title}</span>
+          <span className={`block truncate ${value === "all" ? "text-zinc-500" : "text-cyan-200"}`}>{activeLabel}</span>
+        </span>
+        {hasActiveFilter ? (
+          <span
+            role="button"
+            tabIndex={0}
+            className="grid size-6 shrink-0 place-items-center rounded text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100"
+            title={resetLabel}
+            onClick={(event) => {
+              event.stopPropagation();
+              onChange("all");
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              event.stopPropagation();
+              onChange("all");
+            }}
+          >
+            <X size={13} />
+          </span>
+        ) : null}
+        <span className="w-10 shrink-0 text-right tabular-nums text-zinc-500">{allCount}</span>
+      </button>
+      {isOpen ? (
+        <div className="mt-1 space-y-0.5">
+          <button
+            className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
+              value === "all" ? "bg-cyan-950/70 text-cyan-100" : "text-zinc-400 hover:bg-zinc-800"
+            }`}
+            onClick={() => onChange("all")}
+          >
+            <span className="min-w-0 flex-1 truncate">{allLabel}</span>
+            <span className="w-10 shrink-0 text-right tabular-nums text-zinc-500">{allCount}</span>
+          </button>
+          {items.map(([key, count]) => (
+            <button
+              key={key}
+              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
+                value === key ? "bg-cyan-950/70 text-cyan-100" : "text-zinc-400 hover:bg-zinc-800"
+              }`}
+              onClick={() => onChange(key)}
+              title={getLabel(key)}
+            >
+              <span className="min-w-0 flex-1 truncate">{getLabel(key)}</span>
+              <span className="w-10 shrink-0 text-right tabular-nums text-zinc-500">{count}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 function ResizeHandle({ direction, className }: { direction: ResizeDirection; className: string }) {
@@ -1138,7 +1259,13 @@ function useVirtualPageGrid(itemCount: number) {
 }
 
 export default function App() {
-  const [root, setRoot] = useState(SAMPLE_ROOT);
+  const [root, setRoot] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.libraryRoot) || SAMPLE_ROOT;
+    } catch {
+      return SAMPLE_ROOT;
+    }
+  });
   const [volumes, setVolumes] = useState<ComicVolume[]>([]);
   const [selected, setSelected] = useState<ComicVolume | null>(null);
   const [readerView, setReaderView] = useState<ReaderView>("preview");
@@ -1156,6 +1283,8 @@ export default function App() {
   const [creator, setCreator] = useState("all");
   const [derivativeWork, setDerivativeWork] = useState("all");
   const [language, setLanguage] = useState("all");
+  const [tag, setTag] = useState("all");
+  const [openFacets, setOpenFacets] = useState<Record<string, boolean>>({});
   const [sortMode, setSortMode] = useState<SortMode>("title_az");
   const [rules, setRules] = useState<MangaRules>(EMPTY_RULES);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -1181,35 +1310,39 @@ export default function App() {
   const indexedVolumes = useMemo(() => effectiveVolumes.map(indexVolume), [effectiveVolumes]);
   const deferredQuery = useDeferredValue(query);
   const releaseFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery }),
-    [creator, deferredQuery, derivativeWork, indexedVolumes, language]
+    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, tag }),
+    [creator, deferredQuery, derivativeWork, indexedVolumes, language, tag]
   );
   const creatorFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { derivativeWork, language, query: deferredQuery, releaseType }),
-    [deferredQuery, derivativeWork, indexedVolumes, language, releaseType]
+    () => filterIndexedVolumes(indexedVolumes, { derivativeWork, language, query: deferredQuery, releaseType, tag }),
+    [deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]
   );
   const derivativeFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, language, query: deferredQuery, releaseType }),
-    [creator, deferredQuery, indexedVolumes, language, releaseType]
+    () => filterIndexedVolumes(indexedVolumes, { creator, language, query: deferredQuery, releaseType, tag }),
+    [creator, deferredQuery, indexedVolumes, language, releaseType, tag]
   );
   const languageFacetItems = useMemo(
-    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, query: deferredQuery, releaseType }),
-    [creator, deferredQuery, derivativeWork, indexedVolumes, releaseType]
+    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, query: deferredQuery, releaseType, tag }),
+    [creator, deferredQuery, derivativeWork, indexedVolumes, releaseType, tag]
+  );
+  const tagFacetItems = useMemo(
+    () => filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType }),
+    [creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType]
   );
   const releaseTypeCounts = useMemo(() => countBy(releaseFacetItems, (item) => item.meta.kind), [releaseFacetItems]);
   const languageCounts = useMemo(() => countBy(languageFacetItems, (item) => item.meta.language), [languageFacetItems]);
   const topTags = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const item of effectiveVolumes) {
-      for (const tag of item.meta.tags) {
+    for (const item of tagFacetItems) {
+      for (const tag of displayTags(item.meta.tags)) {
         counts.set(tag, (counts.get(tag) ?? 0) + 1);
       }
     }
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1] || naturalCompare(a[0], b[0]))
-      .map(([tag]) => tag)
       .slice(0, 40);
-  }, [effectiveVolumes]);
+  }, [tagFacetItems]);
+  const topTagNames = useMemo(() => topTags.map(([name]) => name), [topTags]);
   const topCreators = useMemo(() => {
     return Array.from(countBy(creatorFacetItems, (item) => item.creatorName).entries())
       .sort((a, b) => windowsNameCompare(a[0], b[0]) || b[1] - a[1]);
@@ -1220,8 +1353,8 @@ export default function App() {
       .sort((a, b) => windowsNameCompare(a[0], b[0]) || b[1] - a[1]);
   }, [derivativeFacetItems]);
   const filtered = useMemo(() => {
-    return filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType });
-  }, [creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType]);
+    return filterIndexedVolumes(indexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType, tag });
+  }, [creator, deferredQuery, derivativeWork, indexedVolumes, language, releaseType, tag]);
 
   const virtualGrid = useVirtualGrid(filtered.length);
   const pageGrid = useVirtualPageGrid(selected?.images.length ?? 0);
@@ -1233,6 +1366,10 @@ export default function App() {
     () => selected?.images.slice(pageGrid.layout.startIndex, pageGrid.layout.endIndex) ?? [],
     [pageGrid.layout.endIndex, pageGrid.layout.startIndex, selected]
   );
+
+  function toggleFacet(key: string) {
+    setOpenFacets((items) => ({ ...items, [key]: !items[key] }));
+  }
 
   async function scan() {
     setError("");
@@ -1254,12 +1391,25 @@ export default function App() {
       setPage(0);
       setCreator("all");
       setDerivativeWork("all");
+      setTag("all");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsLoading(false);
     }
   }
+
+  useEffect(() => {
+    try {
+      if (root.trim()) {
+        localStorage.setItem(STORAGE_KEYS.libraryRoot, root);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.libraryRoot);
+      }
+    } catch {
+      // Ignore localStorage failures; scanning still works with the current input value.
+    }
+  }, [root]);
 
   async function clearCache() {
     setError("");
@@ -1280,13 +1430,13 @@ export default function App() {
     }
   }
 
-  function openVolume(volume: ComicVolume) {
+  async function openVolume(volume: ComicVolume) {
     clearTextSelection();
-    wallScrollTopRef.current = virtualGrid.scrollElementRef.current?.scrollTop ?? wallScrollTopRef.current;
-    pagePreviewTargetPageRef.current = 0;
-    setSelected(volume);
-    setReaderView("preview");
-    setPage(0);
+    try {
+      await invoke("open_folder", { path: volume.folder_path });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   function closeReader() {
@@ -1406,7 +1556,7 @@ export default function App() {
       derivativeWork === editing.originalParody
     ) {
       const currentFilterStillHasItems =
-        filterIndexedVolumes(nextIndexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType }).length > 0;
+        filterIndexedVolumes(nextIndexedVolumes, { creator, derivativeWork, language, query: deferredQuery, releaseType, tag }).length > 0;
       if (!currentFilterStillHasItems) {
         nextDerivativeWork = draft.parody;
         setDerivativeWork(draft.parody);
@@ -1424,7 +1574,8 @@ export default function App() {
           derivativeWork: nextDerivativeWork,
           language,
           query: deferredQuery,
-          releaseType
+          releaseType,
+          tag
         }).length > 0;
       if (!currentFilterStillHasItems) {
         setCreator(nextCreator);
@@ -1526,42 +1677,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-
-    void listen<PageThumbnailReady>("page-thumbnail-ready", (event) => {
-      const thumbnail = event.payload;
-      pendingPageThumbnailsRef.current.set(thumbnail.source_path, thumbnail.thumbnail_path);
-      if (pageThumbnailFrameRef.current) return;
-      pageThumbnailFrameRef.current = window.requestAnimationFrame(() => {
-        pageThumbnailFrameRef.current = 0;
-        const pending = pendingPageThumbnailsRef.current;
-        pendingPageThumbnailsRef.current = new Map();
-        setPageThumbnailMap((items) => {
-          let changed = false;
-          const next = { ...items };
-          for (const [sourcePath, thumbnailPath] of pending) {
-            if (next[sourcePath] !== thumbnailPath) {
-              next[sourcePath] = thumbnailPath;
-              changed = true;
-            }
-          }
-          return changed ? next : items;
-        });
-      });
-    }).then((handler) => {
-      unlisten = handler;
-    });
-
-    return () => {
-      if (pageThumbnailFrameRef.current) {
-        window.cancelAnimationFrame(pageThumbnailFrameRef.current);
-        pageThumbnailFrameRef.current = 0;
-      }
-      unlisten?.();
-    };
-  }, []);
-
-  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (!selected) return;
       if (event.key === "Escape") {
@@ -1587,7 +1702,7 @@ export default function App() {
     wallScrollTopRef.current = 0;
     element.scrollTop = 0;
     virtualGrid.setViewport((value) => ({ ...value, scrollTop: 0 }));
-  }, [creator, derivativeWork, language, releaseType, sortMode, deferredQuery, virtualGrid.scrollElementRef, virtualGrid.setViewport]);
+  }, [creator, derivativeWork, language, releaseType, sortMode, tag, deferredQuery, virtualGrid.scrollElementRef, virtualGrid.setViewport]);
 
   useLayoutEffect(() => {
     if (selected) return;
@@ -1626,76 +1741,8 @@ export default function App() {
     };
   }, [pageGrid.refreshViewport, readerView, selected]);
 
-  useEffect(() => {
-    if (!selected || readerView !== "preview") return;
-    if (visiblePageImages.length === 0) return;
-    let cancelled = false;
-
-    void invoke<PageThumbnailReady[]>("prepare_page_thumbnails", {
-      volumeId: selected.id,
-      images: visiblePageImages.map((image) => image.path)
-    })
-      .then((ready) => {
-        if (cancelled || ready.length === 0) return;
-        setPageThumbnailMap((items) => {
-          let changed = false;
-          const next = { ...items };
-          for (const thumbnail of ready) {
-            if (next[thumbnail.source_path] !== thumbnail.thumbnail_path) {
-              next[thumbnail.source_path] = thumbnail.thumbnail_path;
-              changed = true;
-            }
-          }
-          return changed ? next : items;
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [readerView, selected, visiblePageImages]);
-
   const appWindow = getCurrentWindow();
   const currentImage = selected?.images[page];
-
-  useEffect(() => {
-    if (!selected || readerView !== "reader" || !currentImage) {
-      setReaderImageReady(true);
-      setReaderDisplayPath(null);
-      return;
-    }
-    let cancelled = false;
-    setReaderImageReady(false);
-    const cachedPath = readerImageMap[currentImage.path];
-    if (cachedPath) {
-      setReaderDisplayPath(cachedPath);
-      return;
-    }
-
-    setReaderDisplayPath(null);
-    void invoke<ReaderImageReady>("prepare_reader_image", { source: currentImage.path })
-      .then((ready) => {
-        if (cancelled) return;
-        setReaderImageMap((items) =>
-          items[ready.source_path] === ready.display_path ? items : { ...items, [ready.source_path]: ready.display_path }
-        );
-        setReaderDisplayPath(ready.display_path);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setReaderDisplayPath(currentImage.path);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentImage, readerImageMap, readerView, selected]);
 
   function settleReaderImage() {
     readerScrollRef.current?.scrollTo({ top: 0 });
@@ -1704,8 +1751,18 @@ export default function App() {
 
   const translatedCount = languageCounts.get("zh") ?? 0;
   const languageUnknownCount = languageCounts.get("unknown") ?? 0;
-  const visibleReleaseSection = releaseSection.filter((key) => key === "all" || (releaseTypeCounts.get(key) ?? 0) > 0);
   const unsortedCount = releaseTypeCounts.get("unknown") ?? 0;
+  const releaseFacetOptions: Array<[string, number]> = releaseSection
+    .filter((key) => key !== "all")
+    .map((key): [string, number] => [key, releaseTypeCounts.get(key) ?? 0])
+    .filter(([, count]) => count > 0);
+  if (unsortedCount > 0 && !releaseFacetOptions.some(([key]) => key === "unknown")) {
+    releaseFacetOptions.push(["unknown", unsortedCount]);
+  }
+  const languageFacetOptions = ([
+    ["zh", translatedCount],
+    ["unknown", languageUnknownCount]
+  ] as Array<[string, number]>).filter(([, count]) => count > 0);
   const firstVirtualIndex = virtualGrid.layout.startIndex;
   const firstPageVirtualIndex = pageGrid.layout.startIndex;
   const scanPercent =
@@ -1764,41 +1821,84 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1">
         {selected && readerView === "reader" ? null : (
-        <aside className="flex w-72 shrink-0 flex-col border-r border-zinc-800 bg-[#0f141c]">
+        <aside className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-[#0f141c]">
           <div className="flex h-12 items-center gap-2 border-b border-zinc-800 px-3 text-sm font-semibold">
             <PanelLeft size={16} />
             {UI.library}
           </div>
-          <nav className="space-y-1 p-2 text-sm">
-            <button className="flex w-full items-center gap-2 rounded bg-zinc-800 px-3 py-2 text-left">
+          <div className="min-h-0 flex-1 overflow-y-scroll overflow-x-hidden p-2 [scrollbar-gutter:stable] reader-scrollbar">
+            <button
+              className="mb-2 flex w-full items-center gap-2 rounded bg-zinc-800 px-3 py-2 text-left text-sm hover:bg-zinc-700"
+              onClick={() => {
+                setReleaseType("all");
+                setLanguage("all");
+                setCreator("all");
+                setDerivativeWork("all");
+                setTag("all");
+              }}
+            >
               <Library size={16} />
               {UI.all}
               <span className="ml-auto text-xs text-zinc-500">{effectiveVolumes.length}</span>
             </button>
 
-            <div className="px-3 pb-1 pt-3 text-xs font-semibold text-zinc-500">{UI.releaseType}</div>
-            {visibleReleaseSection.map(filterButton)}
-            {unsortedCount > 0 ? filterButton("unknown") : null}
-          </nav>
-          <div className="border-t border-zinc-800 p-3">
-            <div className="mb-2 text-xs uppercase tracking-wide text-zinc-500">{UI.language}</div>
-            <div className="grid grid-cols-3 gap-1 text-xs">
-              {[
-                ["all", UI.all, languageFacetItems.length],
-                ["zh", UI.chinese, translatedCount],
-                ["unknown", UI.unsortedOther, languageUnknownCount]
-              ].map(([value, label, count]) => (
-                <button
-                  key={value}
-                  className={`rounded border px-2 py-1.5 ${
-                    language === value ? "border-cyan-500 bg-cyan-950/70 text-cyan-100" : "border-zinc-700 text-zinc-400 hover:bg-zinc-800"
-                  }`}
-                  onClick={() => setLanguage(String(value))}
-                >
-                  {label} {count}
-                </button>
-              ))}
-            </div>
+            <FacetSection
+              allCount={releaseFacetItems.length}
+              allLabel={UI.all}
+              getLabel={(key) => releaseTypeLabels[key] ?? key}
+              isOpen={Boolean(openFacets.release)}
+              items={releaseFacetOptions}
+              onChange={setReleaseType}
+              onToggle={() => toggleFacet("release")}
+              resetLabel={UI.reset}
+              title={UI.releaseType}
+              value={releaseType}
+            />
+            <FacetSection
+              allCount={languageFacetItems.length}
+              allLabel={UI.all}
+              getLabel={(key) => (key === "zh" ? UI.chinese : UI.unsortedOther)}
+              isOpen={Boolean(openFacets.language)}
+              items={languageFacetOptions}
+              onChange={setLanguage}
+              onToggle={() => toggleFacet("language")}
+              resetLabel={UI.reset}
+              title={UI.language}
+              value={language}
+            />
+            <FacetSection
+              allCount={creatorFacetItems.length}
+              allLabel={UI.allCreators}
+              isOpen={Boolean(openFacets.creator)}
+              items={topCreators}
+              onChange={setCreator}
+              onToggle={() => toggleFacet("creator")}
+              resetLabel={UI.reset}
+              title={UI.allCreators}
+              value={creator}
+            />
+            <FacetSection
+              allCount={derivativeFacetItems.length}
+              allLabel={UI.allDerivative}
+              isOpen={Boolean(openFacets.derivative)}
+              items={topDerivativeWorks}
+              onChange={setDerivativeWork}
+              onToggle={() => toggleFacet("derivative")}
+              resetLabel={UI.reset}
+              title={UI.allDerivative}
+              value={derivativeWork}
+            />
+            <FacetSection
+              allCount={tagFacetItems.length}
+              allLabel={UI.allTags}
+              isOpen={Boolean(openFacets.tag)}
+              items={topTags}
+              onChange={setTag}
+              onToggle={() => toggleFacet("tag")}
+              resetLabel={UI.reset}
+              title={UI.tags}
+              value={tag}
+            />
           </div>
           <div className="mt-auto border-t border-zinc-800 p-3">
             <div className="mb-2 text-xs uppercase tracking-wide text-zinc-500">{UI.libraryRoot}</div>
@@ -2036,22 +2136,6 @@ export default function App() {
               <div className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 bg-[#101722] px-4">
                 <div className="text-sm font-semibold">{UI.wall}</div>
                 <SortMenu value={sortMode} onChange={setSortMode} />
-                <FilterCombobox
-                  allLabel={UI.allCreators}
-                  memoryKey="creator"
-                  options={topCreators}
-                  value={creator}
-                  onChange={setCreator}
-                  scrollMemory={filterScrollMemoryRef}
-                />
-                <FilterCombobox
-                  allLabel={UI.allDerivative}
-                  memoryKey="derivative"
-                  options={topDerivativeWorks}
-                  value={derivativeWork}
-                  onChange={setDerivativeWork}
-                  scrollMemory={filterScrollMemoryRef}
-                />
                 <div className="text-xs text-zinc-500">
                   {filtered.length} / {effectiveVolumes.length}
                 </div>
@@ -2158,6 +2242,16 @@ export default function App() {
         >
           <button
             className="w-full rounded px-3 py-2 text-left hover:bg-zinc-800"
+            onClick={() => {
+              const volume = contextMenu.volume;
+              setContextMenu(null);
+              void openVolume(volume);
+            }}
+          >
+            {UI.openFolder}
+          </button>
+          <button
+            className="w-full rounded px-3 py-2 text-left hover:bg-zinc-800"
             onClick={() => openEditor(contextMenu.volume)}
           >
             {UI.editMeta}
@@ -2205,7 +2299,11 @@ export default function App() {
               <div className="text-sm font-semibold text-zinc-100">{UI.editMeta}</div>
               <div className="mt-1 flex gap-1 text-xs text-zinc-500">
                 <span className="shrink-0">{UI.currentFolder}:</span>
-                <span className="min-w-0 flex-1 truncate text-left [direction:rtl]" title={editing.volume.folder_path}>
+                <span
+                  className="min-w-0 flex-1 cursor-text select-text truncate text-left [direction:rtl]"
+                  title={editing.volume.folder_path}
+                  onClick={(event) => event.stopPropagation()}
+                >
                   {editing.volume.folder_path}
                 </span>
               </div>
@@ -2309,7 +2407,7 @@ export default function App() {
               <label className="col-span-2 space-y-1">
                 <span className="text-xs text-zinc-500">{UI.tags}</span>
                 <TagEditor
-                  suggestions={topTags}
+                  suggestions={topTagNames}
                   tags={editing.draft.tags}
                   onChange={(tags) => setEditing({ ...editing, draft: { ...editing.draft, tags } })}
                 />

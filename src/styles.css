@@ -34,14 +34,23 @@ textarea,
 }
 
 .reader-scrollbar::-webkit-scrollbar {
-  width: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 .reader-scrollbar::-webkit-scrollbar-thumb {
-  background: #283241;
+  background: rgba(92, 108, 132, 0.42);
+  border: 2px solid transparent;
   border-radius: 999px;
+  background-clip: padding-box;
 }
 
 .reader-scrollbar::-webkit-scrollbar-track {
-  background: #101722;
+  background: transparent;
+}
+
+.reader-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: rgba(116, 134, 162, 0.62);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
