@@ -541,6 +541,22 @@ function isMagazineEventLabel(value: string | null, rules?: MangaRules) {
   return Boolean(value && testRulePatterns(value, magazineEventPatternsForRules(rules)));
 }
 
+function aliasLookupKey(value: string) {
+  return value
+    .normalize("NFKC")
+    .replace(/[\s()[\]（）【】・._\-‐‑–—/\\:：'"!！?？]/g, "")
+    .toLowerCase();
+}
+
+function resolveAlias(aliases: Record<string, string>, value: string | null) {
+  if (!value) return null;
+  const direct = aliases[value];
+  if (direct) return direct;
+  const key = aliasLookupKey(value);
+  const found = Object.entries(aliases).find(([alias]) => aliasLookupKey(alias) === key);
+  return found ? found[1] : value;
+}
+
 function collectionTagParentPatternsForRules(rules?: MangaRules) {
   return rules?.collection_tag_parent_patterns?.length
     ? rules.collection_tag_parent_patterns
@@ -782,11 +798,11 @@ function formatCreatorAliasLabel(primary: string, rules: MangaRules) {
 function applyRulesToVolume(volume: ComicVolume, rules: MangaRules): ComicVolume {
   const override = rules.overrides[volume.folder_path];
   const baseMeta = override ? { ...volume.meta, ...override } : volume.meta;
-  const aliasedParody = baseMeta.parody ? rules.parody_aliases[baseMeta.parody] ?? baseMeta.parody : null;
+  const aliasedParody = resolveAlias(rules.parody_aliases, baseMeta.parody);
   const magazineEvent = isMagazineEventLabel(aliasedParody, rules) ? aliasedParody : null;
   const parody = magazineEvent ? null : aliasedParody;
   const creator = normalizeCreatorName(baseMeta.circle, baseMeta.author, rules);
-  const aliasedCreator = creator ? rules.creator_aliases[creator] ?? creator : null;
+  const aliasedCreator = resolveAlias(rules.creator_aliases, creator);
   const displayedCreator = aliasedCreator ? formatCreatorAliasLabel(aliasedCreator, rules) : null;
   const language = baseMeta.language === "zh" || baseMeta.tags.some((tag) => isTranslationMetaTag(tag, rules)) ? "zh" : baseMeta.language;
   const inheritedTags = extractCollectionTagsFromPath(volume.folder_path, rules);
@@ -1975,7 +1991,8 @@ export default function App() {
     const baseMeta = override ? { ...sourceVolume.meta, ...override } : sourceVolume.meta;
     const effectiveMeta = applyRulesToVolume(sourceVolume, rules).meta;
     const originalCreator = normalizeCreatorName(baseMeta.circle, baseMeta.author, rules);
-    const canonicalCreator = originalCreator ? rules.creator_aliases[originalCreator] ?? originalCreator : null;
+    const canonicalCreator = resolveAlias(rules.creator_aliases, originalCreator);
+    const originalParody = baseMeta.parody ?? effectiveMeta.parody;
     setContextMenu(null);
     setEditing({
       volume,
@@ -1983,7 +2000,7 @@ export default function App() {
         ...makeEditableOverride(effectiveMeta, rules),
         excluded_tags: override?.excluded_tags ?? []
       },
-      originalParody: baseMeta.parody,
+      originalParody,
       saveParodyAlias: false,
       originalCreator: canonicalCreator,
       saveCreatorAlias: false
@@ -2015,6 +2032,11 @@ export default function App() {
       editing.originalParody !== savedDraft.parody
     ) {
       parodyAliases[editing.originalParody] = savedDraft.parody;
+      const sourceVolume = volumes.find((item) => item.id === editing.volume.id) ?? editing.volume;
+      const rawParody = sourceVolume.meta.parody;
+      if (rawParody && rawParody !== savedDraft.parody) {
+        parodyAliases[rawParody] = savedDraft.parody;
+      }
     }
     const creatorAliases = { ...rules.creator_aliases };
     const nextCreator = normalizeCreatorName(savedDraft.circle, savedDraft.author, rules);
@@ -2079,7 +2101,7 @@ export default function App() {
     setEditing(null);
     setCacheMessage(UI.ruleSaved);
     try {
-      await invoke("save_rules", { root, rules: nextRules });
+      await invoke("save_rules", { root, rules: normalizedNextRules });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
