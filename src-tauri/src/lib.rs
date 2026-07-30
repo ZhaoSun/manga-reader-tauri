@@ -56,13 +56,20 @@ struct ScanIndexResult {
 #[derive(Clone, Debug)]
 struct ThumbnailJob {
     volume_id: String,
-    source: String,
+    sources: Vec<String>,
     title: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
 struct ThumbnailReady {
     volume_id: String,
+    cover_path: String,
+    thumbnail_path: String,
+}
+
+#[derive(Clone, Debug)]
+struct CoverThumbnail {
+    source: String,
     thumbnail_path: String,
 }
 
@@ -177,6 +184,7 @@ async fn scan_library(app: tauri::AppHandle, root: String) -> Result<Vec<ComicVo
 
 fn scan_library_blocking(app: tauri::AppHandle, root: String) -> Result<ScanIndexResult, String> {
     const SKIPPED_SAMPLE_LIMIT: usize = 20;
+    const COVER_CANDIDATE_LIMIT: usize = 8;
 
     let root_path = PathBuf::from(root);
     if !root_path.exists() {
@@ -267,7 +275,12 @@ fn scan_library_blocking(app: tauri::AppHandle, root: String) -> Result<ScanInde
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "Unknown".to_string());
-        let cover_path = images.first().map(|image| image.path.clone());
+        let cover_candidates = images
+            .iter()
+            .take(COVER_CANDIDATE_LIMIT)
+            .map(|image| image.path.clone())
+            .collect::<Vec<_>>();
+        let mut cover_path = cover_candidates.first().cloned();
         let modified_at = latest_modified_ms(&images);
         if should_emit_progress(index, total, 25) {
         emit_scan_progress(
@@ -289,15 +302,19 @@ fn scan_library_blocking(app: tauri::AppHandle, root: String) -> Result<ScanInde
             },
         );
         }
-        let thumbnail_path = cover_path
+        let cached_cover = thumbnail_dir
             .as_deref()
-            .and_then(|path| thumbnail_dir.as_deref().and_then(|dir| existing_thumbnail(path, dir)));
+            .and_then(|dir| existing_cover_thumbnail(&cover_candidates, dir));
+        let thumbnail_path = cached_cover.as_ref().map(|cover| cover.thumbnail_path.clone());
+        if let Some(cover) = cached_cover {
+            cover_path = Some(cover.source);
+        }
         if thumbnail_path.is_some() {
             cached += 1;
-        } else if let Some(source) = cover_path.as_ref() {
+        } else if !cover_candidates.is_empty() {
             thumbnail_jobs.push(ThumbnailJob {
                 volume_id: folder.to_string_lossy().to_string(),
-                source: source.clone(),
+                sources: cover_candidates,
                 title: folder_name.clone(),
             });
         }
@@ -452,6 +469,7 @@ fn open_folder(path: String) -> Result<(), String> {
 
 #[derive(Debug)]
 struct ThumbnailResult {
+    source: String,
     path: String,
     from_cache: bool,
 }
@@ -484,6 +502,15 @@ fn existing_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<String> {
         .then(|| thumbnail_path.to_string_lossy().to_string())
 }
 
+fn existing_cover_thumbnail(sources: &[String], thumbnail_dir: &Path) -> Option<CoverThumbnail> {
+    sources.iter().find_map(|source| {
+        existing_thumbnail(source, thumbnail_dir).map(|thumbnail_path| CoverThumbnail {
+            source: source.clone(),
+            thumbnail_path,
+        })
+    })
+}
+
 fn generate_thumbnail_jobs(app: tauri::AppHandle, jobs: Vec<ThumbnailJob>, thumbnail_dir: PathBuf) {
     let total = jobs.len();
     let mut cached = 0usize;
@@ -511,7 +538,7 @@ fn generate_thumbnail_jobs(app: tauri::AppHandle, jobs: Vec<ThumbnailJob>, thumb
         );
         }
 
-        if let Some(result) = make_thumbnail(&job.source, &thumbnail_dir) {
+        if let Some(result) = make_thumbnail_from_candidates(&job.sources, &thumbnail_dir) {
             if result.from_cache {
                 cached += 1;
             } else {
@@ -521,6 +548,7 @@ fn generate_thumbnail_jobs(app: tauri::AppHandle, jobs: Vec<ThumbnailJob>, thumb
                 "thumbnail-ready",
                 ThumbnailReady {
                     volume_id: job.volume_id,
+                    cover_path: result.source,
                     thumbnail_path: result.path,
                 },
             );
@@ -569,6 +597,7 @@ fn make_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<ThumbnailResult>
     let thumbnail_path = thumbnail_path_for_source(source, thumbnail_dir)?;
     if thumbnail_path.exists() {
         return Some(ThumbnailResult {
+            source: source.to_string(),
             path: thumbnail_path.to_string_lossy().to_string(),
             from_cache: true,
         });
@@ -576,8 +605,17 @@ fn make_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<ThumbnailResult>
 
     fs::create_dir_all(thumbnail_dir).ok()?;
     let temp_path = thumbnail_path.with_extension("tmp");
-    let reader = image::ImageReader::open(source_path).ok()?;
-    let image = reader.decode().ok()?;
+    let reader = image::ImageReader::open(source_path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    let image = match reader.decode() {
+        Ok(image) => image,
+        Err(_) => {
+            let _ = fs::remove_file(&temp_path);
+            return None;
+        }
+    };
     let thumbnail = make_left_focused_cover(image);
     let mut file = fs::File::create(&temp_path).ok()?;
     let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 78);
@@ -586,9 +624,14 @@ fn make_thumbnail(source: &str, thumbnail_dir: &Path) -> Option<ThumbnailResult>
     fs::rename(&temp_path, &thumbnail_path).ok()?;
 
     Some(ThumbnailResult {
+        source: source.to_string(),
         path: thumbnail_path.to_string_lossy().to_string(),
         from_cache: false,
     })
+}
+
+fn make_thumbnail_from_candidates(sources: &[String], thumbnail_dir: &Path) -> Option<ThumbnailResult> {
+    sources.iter().find_map(|source| make_thumbnail(source, thumbnail_dir))
 }
 
 fn make_left_focused_cover(image: image::DynamicImage) -> image::DynamicImage {

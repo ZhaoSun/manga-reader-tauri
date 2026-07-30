@@ -162,6 +162,7 @@ type ScanSummary = {
 
 type ThumbnailReady = {
   volume_id: string;
+  cover_path: string;
   thumbnail_path: string;
 };
 
@@ -1648,7 +1649,7 @@ export default function App() {
   const lastOpenedVolumeRef = useRef<{ id: string; time: number } | null>(null);
   const pagePreviewTargetPageRef = useRef<number | null>(0);
   const filterScrollMemoryRef = useRef<Record<string, number>>({});
-  const pendingCoverThumbnailsRef = useRef<Map<string, string>>(new Map());
+  const pendingCoverThumbnailsRef = useRef<Map<string, ThumbnailReady>>(new Map());
   const coverThumbnailFrameRef = useRef(0);
   const pendingPageThumbnailsRef = useRef<Map<string, string>>(new Map());
   const pageThumbnailFrameRef = useRef(0);
@@ -2161,7 +2162,7 @@ export default function App() {
     let unlisten: (() => void) | null = null;
 
     void listen<ThumbnailReady>("thumbnail-ready", (event) => {
-      pendingCoverThumbnailsRef.current.set(event.payload.volume_id, event.payload.thumbnail_path);
+      pendingCoverThumbnailsRef.current.set(event.payload.volume_id, event.payload);
       if (coverThumbnailFrameRef.current) return;
       coverThumbnailFrameRef.current = window.requestAnimationFrame(() => {
         coverThumbnailFrameRef.current = 0;
@@ -2170,10 +2171,11 @@ export default function App() {
         setVolumes((items) => {
           let changed = false;
           const nextItems = items.map((item) => {
-            const thumbnailPath = pending.get(item.id);
-            if (!thumbnailPath || item.thumbnail_path === thumbnailPath) return item;
+            const thumbnail = pending.get(item.id);
+            if (!thumbnail) return item;
+            if (item.thumbnail_path === thumbnail.thumbnail_path && item.cover_path === thumbnail.cover_path) return item;
             changed = true;
-            return { ...item, thumbnail_path: thumbnailPath };
+            return { ...item, cover_path: thumbnail.cover_path, thumbnail_path: thumbnail.thumbnail_path };
           });
           return changed ? nextItems : items;
         });
